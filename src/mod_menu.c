@@ -41,6 +41,8 @@ __attribute__((weak)) int   nv2a_dk_get_oled_boost(void) { return 0; }
 __attribute__((weak)) void  nv2a_dk_set_oled_boost(int on) { (void)on; }
 __attribute__((weak)) int   nv2a_dk_get_brightness(void) { return 100; }
 __attribute__((weak)) void  nv2a_dk_set_brightness(int pct) { (void)pct; }
+__attribute__((weak)) int   nv2a_dk_get_fps_limit(void) { return 30; }
+__attribute__((weak)) void  nv2a_dk_set_fps_limit(int fps) { (void)fps; }
 __attribute__((weak)) int   nv2a_dk_get_frameskip(void) { return 0; }
 __attribute__((weak)) void  nv2a_dk_set_frameskip(int mode) { (void)mode; }
 
@@ -418,7 +420,7 @@ static int mod_menu_is_es(void)
 
 static const char *kTabNamesEs[3] = { "CHEATS", "VIDEO", "SISTEMA" };
 static const char *kTabNamesEn[3] = { "CHEATS", "VIDEO", "SYSTEM" };
-static const int kTabCounts[3] = { 4, 9, 5 };
+static const int kTabCounts[3] = { 4, 10, 5 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -487,6 +489,8 @@ void defjam_mod_menu_load_config(void)
             setenv("DEFJAM_OLED_BOOST", val, 1);
         } else if (strcmp(line, "brightness") == 0) {
             setenv("DEFJAM_BRIGHTNESS", val, 1);
+        } else if (strcmp(line, "fps_limit") == 0) {
+            setenv("DEFJAM_FPS_LIMIT", val, 1);
         } else if (strcmp(line, "frameskip") == 0) {
             setenv("DEFJAM_FRAMESKIP", val, 1);
         } else if (strcmp(line, "rt_height_handheld") == 0) {
@@ -550,6 +554,7 @@ static void save_config(void)
     fprintf(f, "lod_bias=%.2f\n", nv2a_dk_get_lod_bias());
     fprintf(f, "oled_boost=%d\n", nv2a_dk_get_oled_boost());
     fprintf(f, "brightness=%d\n", nv2a_dk_get_brightness());
+    fprintf(f, "fps_limit=%d\n", nv2a_dk_get_fps_limit());
     fprintf(f, "frameskip=%d\n", nv2a_dk_get_frameskip());
     fprintf(f, "rt_height_handheld=%d\n", s_rt_h_handheld_cfg);
     fprintf(f, "rt_height_docked=%d\n", s_rt_h_docked_cfg);
@@ -634,6 +639,11 @@ static void activate_option(int tab, int row, int dir)
                 : "Restart the game to apply.", 3000);
             break;
         case 8: {
+            int next_fps = (nv2a_dk_get_fps_limit() == 30) ? 60 : 30;
+            nv2a_dk_set_fps_limit(next_fps);
+            break;
+        }
+        case 9: {
             int next_fs = (nv2a_dk_get_frameskip() + dir + 3) % 3;
             nv2a_dk_set_frameskip(next_fs);
             break;
@@ -811,12 +821,22 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             break;
         }
         case 8: {
+            int lim = nv2a_dk_get_fps_limit();
+            *label = es ? "Límite de FPS" : "FPS Limit";
+            snprintf(val, val_cap, "%d FPS", lim);
+            *desc = es
+                ? "Limita el juego a 30 o 60 FPS por VSync hardware (sin necesidad de frameskip). Aplicado en vivo."
+                : "Caps the game to 30 or 60 FPS via hardware VSync (no frameskip required). Applied live.";
+            *is_on = (lim == 60);
+            break;
+        }
+        case 9: {
             int fs = nv2a_dk_get_frameskip();
             *label = "Frameskip";
-            snprintf(val, val_cap, "%s", fs == 0 ? "OFF (60)" : (fs == 1 ? "AUTO" : "30 FPS"));
+            snprintf(val, val_cap, "%s", fs == 0 ? "OFF" : (fs == 1 ? "AUTO" : "SKIP 1"));
             *desc = es
-                ? "Salta pases de post-procesado y presentacion para 30 FPS estables sin OC. Aplicado en vivo."
-                : "Skips post-processing and present passes for stable 30 FPS on stock clocks. Applied live.";
+                ? "Opcional: salta pases de post-procesado y presentación para aliviar la GPU. Aplicado en vivo."
+                : "Optional: skips post-processing and present passes to reduce GPU load. Applied live.";
             *is_on = (fs > 0);
             break;
         }
@@ -1002,9 +1022,9 @@ static void render_menu(void)
     /* Option rows */
     int count = kTabCounts[s_tab];
     const int row_x = rx + 16, row_w = rw - 32;
-    const int row_h = (count > 8) ? 34 : ((count > 7) ? 39 : ((count > 6) ? 44 : 50));
-    const int row_gap = (count > 8) ? 4 : ((count > 7) ? 5 : ((count > 6) ? 7 : 9));
-    const int pill_h = (count > 8) ? 24 : ((count > 7) ? 26 : ((count > 6) ? 28 : (row_h - 20)));
+    const int row_h = (count > 9) ? 31 : ((count > 8) ? 34 : ((count > 7) ? 39 : ((count > 6) ? 44 : 50)));
+    const int row_gap = (count > 9) ? 3 : ((count > 8) ? 4 : ((count > 7) ? 5 : ((count > 6) ? 7 : 9)));
+    const int pill_h = (count > 9) ? 22 : ((count > 8) ? 24 : ((count > 7) ? 26 : ((count > 6) ? 28 : (row_h - 20))));
     const int rows_y0 = tab_y + tab_h + 18;
     const char *sel_label = "";
     const char *sel_desc = "";

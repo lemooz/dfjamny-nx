@@ -299,7 +299,8 @@ static float       s_rcas_strength = 0.35f;
 static float       s_rcas_con = 0.406126f;
 static int         s_oled_boost = 0;
 static int         s_brightness = 100;
-static int         s_frameskip = 2; /* 0 = OFF (60 FPS), 1 = AUTO, 2 = 30 FPS (Skip 1 + hw VSync 2) */
+static int         s_fps_limit = 30;  /* 30 or 60 (hardware VSync pacing, no frameskip required) */
+static int         s_frameskip = 0;   /* 0 = OFF, 1 = AUTO, 2 = Skip 1 */
 static int         s_fs_counter = 0;
 static int         s_fs_consecutive = 0;
 static uint64_t    s_fs_last_tick = 0;
@@ -414,12 +415,26 @@ void  nv2a_dk_set_brightness(int pct) {
     if (pct > 130) pct = 130;
     s_brightness = pct;
 }
+static void nv2a_dk_apply_swap_interval(void) {
+    if (!s_swapchain) return;
+    /* Hardware VSync pacing: interval=2 gives clean 30 FPS without frameskip.
+     * If Frameskip Skip 1 (mode 2) is also enabled, keep interval=1 so we never
+     * double-halve to 15 FPS. */
+    uint32_t iv = (s_fps_limit == 30 && s_frameskip != 2) ? 2u : 1u;
+    dkSwapchainSetSwapInterval(s_swapchain, iv);
+}
+int   nv2a_dk_get_fps_limit(void) { return s_fps_limit; }
+void  nv2a_dk_set_fps_limit(int fps) {
+    s_fps_limit = (fps == 30) ? 30 : 60;
+    nv2a_dk_apply_swap_interval();
+}
 int   nv2a_dk_get_frameskip(void) { return s_frameskip; }
 void  nv2a_dk_set_frameskip(int mode) {
     if (mode < 0 || mode > 2) mode = 0;
     s_frameskip = mode;
     s_fs_counter = 0;
     s_fs_consecutive = 0;
+    nv2a_dk_apply_swap_interval();
 }
 int   nv2a_dk_get_fxaa(void) { return s_fxaa_enabled; }
 void  nv2a_dk_set_fxaa(int on) { s_fxaa_enabled = on ? 1 : 0; }
@@ -2288,6 +2303,8 @@ static int dk_init(void)
         if (env_oled && *env_oled) s_oled_boost = (strcmp(env_oled, "0") != 0) ? 1 : 0;
         const char *env_br = getenv("DEFJAM_BRIGHTNESS");
         if (env_br && *env_br) nv2a_dk_set_brightness(atoi(env_br));
+        const char *env_fps = getenv("DEFJAM_FPS_LIMIT");
+        if (env_fps && *env_fps) nv2a_dk_set_fps_limit(atoi(env_fps));
         const char *env_fs = getenv("DEFJAM_FRAMESKIP");
         if (env_fs && *env_fs) nv2a_dk_set_frameskip(atoi(env_fs));
         const char *env_fxaa = getenv("DEFJAM_FXAA");
@@ -2394,13 +2411,14 @@ static int dk_init(void)
     DkSwapchainMaker scm;
     dkSwapchainMakerDefaults(&scm, s_dev, nwindowGetDefault(), fb_ptrs, DK_NUM_FB);
     s_swapchain = dkSwapchainCreate(&scm);
-    fprintf(stderr, "[nv2a_dk] swapchain: %ux%u frameskip=%d\n",
-            DK_SCREEN_W, DK_SCREEN_H, s_frameskip);
     if (!s_swapchain) {
         fprintf(stderr, "[nv2a_dk] dkSwapchainCreate failed\n");
         s_failed = 1;
         return 0;
     }
+    nv2a_dk_apply_swap_interval();
+    fprintf(stderr, "[nv2a_dk] swapchain: %ux%u fps_limit=%d frameskip=%d\n",
+            DK_SCREEN_W, DK_SCREEN_H, s_fps_limit, s_frameskip);
 
     /* 1x1 white fallback texture (descriptor slot 0) */
     tex_ht_reset();
@@ -5431,7 +5449,7 @@ static void dk_present_mod_menu_frame(int frozen_rt, int frozen_wide, int frozen
         dkQueuePresentImage(s_queue, s_swapchain, fb);
         salty_fps_tick((uint16_t)(frozen_rt >= 0 ? s_rts[frozen_rt].w : 1280),
                        (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H,
-                       (uint8_t)(s_frameskip == 2 ? 30 : 60));
+                       (uint8_t)((s_fps_limit == 30 || s_frameskip == 2) ? 30 : 60));
         s_slot_in_flight[s_cur_slot] = 1;
         s_cur_slot = (s_cur_slot + 1) % DK_NUM_SLOTS;
     }
@@ -5932,7 +5950,7 @@ static void dk_flip(void)
     dkQueuePresentImage(s_queue, s_swapchain, fb);
     salty_fps_tick((uint16_t)(s_last_rt >= 0 ? s_rts[s_last_rt].w : 1280),
                    (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H,
-                   (uint8_t)(s_frameskip == 2 ? 30 : 60));
+                   (uint8_t)((s_fps_limit == 30 || s_frameskip == 2) ? 30 : 60));
     s_diag_t_pres += (armGetSystemTick() - _pr0);
     if (diag) {
         int err = (int)dkQueueIsInErrorState(s_queue);
