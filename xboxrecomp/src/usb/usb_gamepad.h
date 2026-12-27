@@ -18,7 +18,7 @@
 
 #include <stdint.h>
 
-#define USB_GAMEPADS 2
+#define USB_GAMEPADS 4
 
 /* USB setup packet, as it arrives in a SETUP transfer's buffer. */
 typedef struct {

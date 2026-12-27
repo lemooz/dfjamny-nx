@@ -137,12 +137,12 @@ endif()
 # ── Nintendo Switch homebrew (devkitA64 + libnx) ────────────────
 #
 # Build with switch/build.sh. The NRO reads the extracted disc from
-# sdmc:/switch/defjamx/game/ (never an ISO); logs and defjamx_env.txt live in
-# sdmc:/switch/defjamx/.
+# sdmc:/switch/defjamx_re/game/ (never an ISO); logs and defjamx_env.txt live in
+# sdmc:/switch/defjamx_re/.
 if(NINTENDO_SWITCH)
-    set(DEFJAM_SWITCH_APP_NAME "Def Jam: Fight for NY" CACHE STRING
+    set(DEFJAM_SWITCH_APP_NAME "Def Jam: Fight for NY Remastered" CACHE STRING
         "Title shown in the homebrew menu")
-    set(DEFJAM_SWITCH_AUTHOR "markaurel13" CACHE STRING "Author shown in the homebrew menu")
+    set(DEFJAM_SWITCH_AUTHOR "markaurel13 / Boss Shifu" CACHE STRING "Author shown in the homebrew menu")
     # The release lives here, not in the cache: a cached default stays at
     # whatever the build directory was first configured with.
     # -DDEFJAM_SWITCH_VERSION_OVERRIDE=x sets another one.

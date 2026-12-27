@@ -1,0 +1,327 @@
+{
+  "version": "1.0.0-remastered",
+  "app_name": "Def Jam: Fight for NY Remastered",
+  "author": "markaurel13 / Boss Shifu",
+  "repo_url": "https://github.com/markaurel13/defjamHD_nx",
+  "releases_url": "https://github.com/markaurel13/defjamHD_nx/releases",
+  "root_dir": "switch/defjamx_re",
+  "hdpacks_local_base": "./mods",
+  "hdpacks_remote_base": "",
+  "builds": [
+    {
+      "edition": "USA (NTSC-U)",
+      "title_id": "0x45410049",
+      "xbe_sha256": "31cc0d11f7c656b1a6f337fdf7d9bbaac9df11c324a2fb881f7eb639d4be00c2",
+      "xbe_size": 3284992,
+      "nro": "defjamx.nro",
+      "nro_size": 21847082,
+      "nro_sha256": "2c1006da9cdccf1a8ed4d25ad7160296d3c23e10b134298863c67651b3d6f6c9",
+      "licenses": "LICENSES.txt",
+      "licenses_size": 33833
+    }
+  ],
+  "es_zarf": {
+    "id": "es-zarf",
+    "name": "ZARF's Spanish Translation 1.0.1",
+    "name_es": "Traducción al Español + HD (ZARF) 1.0.1",
+    "version": "1.0.1",
+    "author": "ZARF (MOD-ZARF) / vyanhursky",
+    "default_enabled": true,
+    "base": "./release/es-zarf",
+    "textures": 162,
+    "wide_entries": 4,
+    "patch_count": 28,
+    "total_size": 14701082,
+    "estimated_patched_game_size": 138000000,
+    "files": [
+      {
+        "path": "textures.hdpack",
+        "size": 14670661
+      },
+      {
+        "path": "manifest.ini",
+        "size": 23158
+      },
+      {
+        "path": "language.ini",
+        "size": 2905
+      },
+      {
+        "path": "CREDITS.md",
+        "size": 2072
+      },
+      {
+        "path": "LICENSE.md",
+        "size": 818
+      },
+      {
+        "path": "README.md",
+        "size": 1468
+      }
+    ],
+    "patches": [
+      {
+        "path": "patches/001-cmusen.loc.djd",
+        "size": 208718
+      },
+      {
+        "path": "patches/002-hud.xsh.djd",
+        "size": 127688
+      },
+      {
+        "path": "patches/003-mcusen.loc.djd",
+        "size": 3054
+      },
+      {
+        "path": "patches/004-nis_sc00.bin.djd",
+        "size": 240
+      },
+      {
+        "path": "patches/005-default.xbe.djd",
+        "size": 4190
+      },
+      {
+        "path": "patches/006-Subtitl.xfn.djd",
+        "size": 57007
+      },
+      {
+        "path": "patches/007-chooseF2.xsh.djd",
+        "size": 48437
+      },
+      {
+        "path": "patches/008-chooseF3.xsh.djd",
+        "size": 50232
+      },
+      {
+        "path": "patches/009-chooseF4.xsh.djd",
+        "size": 50654
+      },
+      {
+        "path": "patches/010-cmtype.xsh.djd",
+        "size": 661646
+      },
+      {
+        "path": "patches/011-matchSm2.xsh.djd",
+        "size": 28464
+      },
+      {
+        "path": "patches/012-matchSm3.xsh.djd",
+        "size": 7294
+      },
+      {
+        "path": "patches/013-matchSm4.xsh.djd",
+        "size": 7820
+      },
+      {
+        "path": "patches/014-rewardun.xsh.djd",
+        "size": 125328
+      },
+      {
+        "path": "patches/015-xbox_posters.xsh.djd",
+        "size": 10353
+      },
+      {
+        "path": "patches/016-mainMenu.xsh.djd",
+        "size": 707756
+      },
+      {
+        "path": "patches/017-prestart.xsh.djd",
+        "size": 7792
+      },
+      {
+        "path": "patches/018-battleID.xsh.djd",
+        "size": 100126
+      },
+      {
+        "path": "patches/019-userID.xsh.djd",
+        "size": 53031
+      },
+      {
+        "path": "patches/020-REMOVE.xsh.djd",
+        "size": 4399
+      },
+      {
+        "path": "patches/021-REMOVE_t.xsh.djd",
+        "size": 4195
+      },
+      {
+        "path": "patches/022-barber.xsh.djd",
+        "size": 1087
+      },
+      {
+        "path": "patches/023-chooseOp.xsh.djd",
+        "size": 21478
+      },
+      {
+        "path": "patches/024-clothing.xsh.djd",
+        "size": 1123
+      },
+      {
+        "path": "patches/025-gym.xsh.djd",
+        "size": 3180
+      },
+      {
+        "path": "patches/026-jeweller.xsh.djd",
+        "size": 1087
+      },
+      {
+        "path": "patches/027-tattoo.xsh.djd",
+        "size": 1123
+      },
+      {
+        "path": "patches/028-tournament.xsh.djd",
+        "size": 135342
+      }
+    ]
+  },
+  "hd_packs": [
+    {
+      "id": "menu-ui-hd-wide-v1-7-1",
+      "name": "HD Menus & UI 1.7.1",
+      "name_es": "Menús y UI HD + Widescreen 1.7.1",
+      "version": "1.7.1",
+      "category": "ui",
+      "default_enabled": true,
+      "author": "vyanhursky",
+      "url": "https://thunderstore.io/c/def-jam-fight-for-ny-recompiled/",
+      "description_es": "Fondos panorámicos 16:9, HUD, menús, botones y texto de interfaz en 4× HD sin bordes negros.",
+      "description_en": "16:9 widescreen menu walls, HUD, buttons, and interface artwork in crisp 4× HD.",
+      "textures": 1787,
+      "wide_entries": 164,
+      "total_size": 350051181,
+      "files": [
+        {
+          "path": "manifest.ini",
+          "size": 254206
+        },
+        {
+          "path": "textures.hdpack",
+          "size": 349772255
+        },
+        {
+          "path": "LICENSE.txt",
+          "size": 2013
+        },
+        {
+          "path": "CC-BY-NC-4.0.txt",
+          "size": 19347
+        },
+        {
+          "path": "README.txt",
+          "size": 3360
+        }
+      ]
+    },
+    {
+      "id": "hd-fighter-portraits-v1-0-1",
+      "name": "HD Fighter Portraits 1.0.1",
+      "name_es": "Retratos HD de Luchadores 1.0.1",
+      "version": "1.0.1",
+      "category": "portraits",
+      "default_enabled": true,
+      "author": "vyanhursky",
+      "url": "https://thunderstore.io/c/def-jam-fight-for-ny-recompiled/",
+      "description_es": "1,334 retratos de selección, Historia, equipo y resultados + 850 pantallas de carga en HD.",
+      "description_en": "1,334 Select/Story/team/results portraits plus 850 loading layouts in HD.",
+      "textures": 2184,
+      "wide_entries": 0,
+      "total_size": 315078121,
+      "files": [
+        {
+          "path": "manifest.ini",
+          "size": 321250
+        },
+        {
+          "path": "textures.hdpack",
+          "size": 314732070
+        },
+        {
+          "path": "LICENSE.txt",
+          "size": 2013
+        },
+        {
+          "path": "CC-BY-NC-4.0.txt",
+          "size": 19347
+        },
+        {
+          "path": "README.txt",
+          "size": 3441
+        }
+      ]
+    },
+    {
+      "id": "hd-fighters-v1-1-0",
+      "name": "HD Fighters 1.1.0",
+      "name_es": "Luchadores 3D HD 1.1.0",
+      "version": "1.1.0",
+      "category": "fighters",
+      "default_enabled": true,
+      "author": "vyanhursky",
+      "url": "https://thunderstore.io/c/def-jam-fight-for-ny-recompiled/",
+      "description_es": "Atlas 3D principales y mapas de daño/heridas para 69 personajes (512 px a 2048 px).",
+      "description_en": "Main 3D character atlases and injury maps covering 69 fighters (512px–2048px).",
+      "textures": 218,
+      "wide_entries": 0,
+      "total_size": 251102856,
+      "files": [
+        {
+          "path": "manifest.ini",
+          "size": 31242
+        },
+        {
+          "path": "textures.hdpack",
+          "size": 251048069
+        },
+        {
+          "path": "LICENSE.txt",
+          "size": 2013
+        },
+        {
+          "path": "CC-BY-NC-4.0.txt",
+          "size": 19347
+        },
+        {
+          "path": "README.txt",
+          "size": 2185
+        }
+      ]
+    },
+    {
+      "id": "hd-textures-high-v1-1-0",
+      "name": "Story Customization HD - High 1.1.0",
+      "name_es": "Ropa y Customización HD (High 3×) 1.1.0",
+      "version": "1.1.0",
+      "category": "customization",
+      "default_enabled": true,
+      "author": "vyanhursky",
+      "url": "https://thunderstore.io/c/def-jam-fight-for-ny-recompiled/",
+      "description_es": "4,961 texturas de ropa, joyas, peinados y tatuajes + 4,620 iconos de tiendas en 2×/3× HD.",
+      "description_en": "4,961 Story Mode clothing, hair, tattoo, and jewelry textures + 4,620 shop icons in 2×/3× HD.",
+      "textures": 9581,
+      "wide_entries": 0,
+      "total_size": 932811336,
+      "files": [
+        {
+          "path": "manifest.ini",
+          "size": 1371500
+        },
+        {
+          "path": "textures.hdpack",
+          "size": 931412866
+        },
+        {
+          "path": "LICENSE.txt",
+          "size": 2013
+        },
+        {
+          "path": "CC-BY-NC-4.0.txt",
+          "size": 19347
+        },
+        {
+          "path": "README.md",
+          "size": 5610
+        }
+      ]
+    }
+  ]
+}

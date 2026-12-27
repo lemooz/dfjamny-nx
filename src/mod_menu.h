@@ -21,7 +21,7 @@ const char *defjam_mod_menu_get_nro_path(void);
  * Handled on the main thread with ordered subsystem teardown. */
 int defjam_mod_menu_restart_requested(void);
 
-/* Load persisted settings from sdmc:/switch/defjamx/modmenu.cfg into env vars
+/* Load persisted settings from sdmc:/switch/defjamx_re/modmenu.cfg into env vars
  * before nv2a_dk / audio / clock init. */
 void defjam_mod_menu_load_config(void);
 

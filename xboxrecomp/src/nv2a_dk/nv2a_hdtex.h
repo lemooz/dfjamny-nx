@@ -2,8 +2,8 @@
  * nv2a_hdtex.h -- XRTEX01-compatible HD texture pack loader for Switch/Deko3D.
  *
  * Compatible with DefJamFFNY-recomp / Thunderstore packs:
- *   sdmc:/switch/defjamx/mods/<pack>/manifest.ini
- *   sdmc:/switch/defjamx/mods/<pack>/textures/<sha256>.(dds|png)
+ *   sdmc:/switch/defjamx_re/mods/<pack>/manifest.ini
+ *   sdmc:/switch/defjamx_re/mods/<pack>/textures/<sha256>.(dds|png)
  *
  * Supports:
  *   - Classic 2D DDS (BC1/DXT1, BC2/DXT3, BC3/DXT5) with mips -> native Maxwell

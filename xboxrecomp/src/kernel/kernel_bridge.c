@@ -721,11 +721,14 @@ static void gil_lock(void)
 
 static void gil_unlock(void)
 {
+    int wake;
     EnterCriticalSection(&s_gil_cs);
     s_gil_owner_tid = 0;
     s_gil_serving++;
-    WakeAllConditionVariable(&s_gil_cv);
+    wake = (s_gil_serving != s_gil_next);
     LeaveCriticalSection(&s_gil_cs);
+    if (wake)
+        WakeAllConditionVariable(&s_gil_cv);
 }
 
 void xbox_gil_enter(void)
@@ -782,7 +785,10 @@ void recomp_preempt(void)
 {
     if (t_gil_depth <= 0 || t_gil_nopreempt || xbox_thread_holds_dispatch())
         return;
-    recomp_spin_yield();
+    {
+        int d = xbox_gil_suspend();
+        xbox_gil_resume(d);
+    }
 }
 
 #define GUEST_CALL(f) do { xbox_gil_enter(); (f)(); xbox_gil_leave(); } while (0)
@@ -823,6 +829,57 @@ static void bridge_run_thread_inline(recomp_func_t fn, uint32_t ctx1,
 void xbox_nx_retag_thread(void *entry);   /* win32_compat.c; Switch CPU report */
 void xbox_guest_pin(int interrupt);       /* win32_compat.c: one core for guest code */
 
+#ifdef __SWITCH__
+#include <switch/arm/counter.h>
+typedef struct {
+    volatile uint32_t active;
+    volatile uint32_t ctx1;
+    volatile uint32_t stack_top;
+    volatile uint32_t state;      /* 0=run, 1=W1, 2=WM, 3=DLY, 4=GIL */
+    volatile uint32_t obj;
+    volatile uint32_t r1;
+    volatile uint32_t r2;
+    volatile uint64_t enter_cnt;
+    volatile uint64_t since_tick;
+} ThWaitDbg;
+static ThWaitDbg s_th_dbg[16];
+static RECOMP_TLS int t_th_dbg_slot = -1;
+static volatile uint32_t s_th_dbg_next = 0;
+
+static inline int th_dbg_slot(void)
+{
+    int s = t_th_dbg_slot;
+    if (s < 0) {
+        s = (int)(__atomic_fetch_add(&s_th_dbg_next, 1u, __ATOMIC_RELAXED) & 15u);
+        t_th_dbg_slot = s;
+        s_th_dbg[s].stack_top = g_thread_stack_top;
+        __atomic_store_n(&s_th_dbg[s].active, 1u, __ATOMIC_RELEASE);
+    }
+    return s;
+}
+
+static inline void th_dbg_enter(uint32_t st, uint32_t obj)
+{
+    int s = th_dbg_slot();
+    uint32_t r1 = g_ebp ? BRIDGE_MEM32(g_ebp + 4) : 0;
+    uint32_t f1 = g_ebp ? BRIDGE_MEM32(g_ebp) : 0;
+    uint32_t r2 = f1 ? BRIDGE_MEM32(f1 + 4) : 0;
+    s_th_dbg[s].r1 = r1;
+    s_th_dbg[s].r2 = r2;
+    s_th_dbg[s].obj = obj;
+    s_th_dbg[s].since_tick = armGetSystemTick();
+    __atomic_fetch_add(&s_th_dbg[s].enter_cnt, 1u, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_th_dbg[s].state, st, __ATOMIC_RELEASE);
+}
+
+static inline void th_dbg_leave(void)
+{
+    int s = t_th_dbg_slot;
+    if (s >= 0)
+        __atomic_store_n(&s_th_dbg[s].state, 0u, __ATOMIC_RELEASE);
+}
+#endif
+
 static DWORD WINAPI bridge_thread_main(LPVOID param)
 {
     struct bridge_thread_start *s = (struct bridge_thread_start *)param;
@@ -847,6 +904,10 @@ static DWORD WINAPI bridge_thread_main(LPVOID param)
                             " it shares the main thread's\n");
     }
     free(s);
+#ifdef __SWITCH__
+    s_th_dbg[th_dbg_slot()].ctx1 = ctx1;
+    s_th_dbg[th_dbg_slot()].stack_top = g_thread_stack_top;
+#endif
     guest_thread_self();
     xbox_nx_retag_thread((void *)fn);
     xbox_guest_pin(0);
@@ -2244,9 +2305,15 @@ static void bridge_NtWaitForSingleObjectEx(void)
         LARGE_INTEGER a, b, f;
         int k;
         QueryPerformanceCounter(&a);
+#ifdef __SWITCH__
+        th_dbg_enter(1u, STACK_ARG(0));
+#endif
         g_eax = (uint32_t)xbox_NtWaitForSingleObjectEx(
             handle, (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
             XBOX_TO_NATIVE(timeout_ptr));
+#ifdef __SWITCH__
+        th_dbg_leave();
+#endif
         QueryPerformanceCounter(&b);
         QueryPerformanceFrequency(&f);
         for (k = 0; k < 16; k++)
@@ -2260,9 +2327,15 @@ static void bridge_NtWaitForSingleObjectEx(void)
             }
         return;
     }
+#ifdef __SWITCH__
+    th_dbg_enter(1u, STACK_ARG(0));
+#endif
     g_eax = (uint32_t)xbox_NtWaitForSingleObjectEx(
         handle, (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
         XBOX_TO_NATIVE(timeout_ptr));
+#ifdef __SWITCH__
+    th_dbg_leave();
+#endif
 }
 
 /* The main thread's NtWaitForSingleObjectEx time by caller, since the last
@@ -2278,6 +2351,35 @@ void xbox_main_wait_report(double secs)
                             s_mw[k].us / (secs * 1e4), s_mw[k].n);
     fprintf(stderr, "%s\n", line);
     memset(s_mw, 0, sizeof s_mw);
+#ifdef __SWITCH__
+    {
+        static const char *const k_st[5] = { "run", "W1", "WM", "DLY", "GIL" };
+        char gline[1024];
+        int glen = snprintf(gline, sizeof gline, "[perf] guest waits:");
+        uint64_t now = armGetSystemTick();
+        for (k = 0; k < 16 && glen < (int)sizeof gline - 120; k++) {
+            uint32_t st;
+            uint64_t cnt;
+            if (!__atomic_load_n(&s_th_dbg[k].active, __ATOMIC_ACQUIRE))
+                continue;
+            st = __atomic_load_n(&s_th_dbg[k].state, __ATOMIC_ACQUIRE);
+            cnt = __atomic_load_n(&s_th_dbg[k].enter_cnt, __ATOMIC_RELAXED);
+            if (st == 0u) {
+                glen += snprintf(gline + glen, sizeof gline - glen,
+                                 " #%d(%X:run n=%llu)", k, s_th_dbg[k].ctx1,
+                                 (unsigned long long)cnt);
+            } else {
+                double age = (double)(now - s_th_dbg[k].since_tick) / 19200000.0;
+                glen += snprintf(gline + glen, sizeof gline - glen,
+                                 " #%d(%X:%s h%X %X<%X %.1fs n=%llu)",
+                                 k, s_th_dbg[k].ctx1, st < 5 ? k_st[st] : "?",
+                                 s_th_dbg[k].obj, s_th_dbg[k].r1, s_th_dbg[k].r2,
+                                 age, (unsigned long long)cnt);
+            }
+        }
+        fprintf(stderr, "%s\n", gline);
+    }
+#endif
 }
 
 /* ── MmQueryAddressProtect (ordinal 179) ─────────────────── */
@@ -2348,9 +2450,15 @@ static void bridge_NtWaitForMultipleObjectsEx(void)
         }
     }
 
+#ifdef __SWITCH__
+    th_dbg_enter(2u, count ? BRIDGE_MEM32(handles_va) : 0u);
+#endif
     g_eax = (uint32_t)xbox_NtWaitForMultipleObjectsEx(
         count, handles, wait_type, (BOOLEAN)alertable,
         XBOX_TO_NATIVE(timeout_ptr));
+#ifdef __SWITCH__
+    th_dbg_leave();
+#endif
 }
 
 /*
@@ -2423,9 +2531,23 @@ static void bridge_KeDelayExecutionThread(void)
     uint32_t interval_ptr = STACK_ARG(2);
 
 
+#ifdef __SWITCH__
+    {
+        uint32_t dly_ms = 0;
+        if (interval_ptr) {
+            int64_t iv;
+            memcpy(&iv, XBOX_TO_NATIVE(interval_ptr), sizeof iv);
+            if (iv < 0) dly_ms = (uint32_t)((-iv) / 10000);
+        }
+        th_dbg_enter(3u, dly_ms);
+    }
+#endif
     g_eax = (uint32_t)xbox_KeDelayExecutionThread(
         (KPROCESSOR_MODE)wait_mode, (BOOLEAN)alertable,
         XBOX_TO_NATIVE(interval_ptr));
+#ifdef __SWITCH__
+    th_dbg_leave();
+#endif
 }
 
 /* ── KeBugCheck (ordinal 95) / KeBugCheckEx (96) ─────────── */
@@ -4026,7 +4148,7 @@ static void bridge_NtCreateFile(void)
      * was asked for, this says whether it opened. A failed open is not itself
      * a bug -- a title probing the cache partition before the disc expects one
      * -- so the status is what separates a probe from a real miss. */
-    {
+    if (!xbox_log_quiet()) {
         extern uint32_t xbox_LastFileError(void);
         uint32_t _e = g_eax ? xbox_LastFileError() : 0u;
         if (g_eax)
@@ -4037,8 +4159,8 @@ static void bridge_NtCreateFile(void)
                   : _e ==  3u ? " ERROR_PATH_NOT_FOUND" : "");
         else
             fprintf(stderr, "  [FILE] -> 0x%08X\n", g_eax);
+        fflush(stderr);
     }
-    fflush(stderr);
     /* Vitals: opens, misses and the last file opened. */
     if (g_eax) {
         s_io.open_fails++;

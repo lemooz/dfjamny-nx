@@ -1420,9 +1420,29 @@ void (*xbox_nv2a_service_hook)(void);
  * (X8R8G8B8, `pitch` bytes per row, at most `rows` rows). 1 when done. */
 int (*xbox_nv2a_read_front)(uint32_t va, uint32_t pitch, uint32_t rows);
 
+static volatile uint32_t *g_nv2a_ack_regs = NULL;
+static volatile LONG g_nv2a_pb_in_scan = 0;
+
+void nv2a_pb_wait_idle(void)
+{
+    volatile uint32_t *regs = g_nv2a_ack_regs;
+    if (!regs) return;
+    DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < 500u) {
+        if (!InterlockedCompareExchange(&g_nv2a_pb_in_scan, 0, 0)) {
+            uint32_t put = *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_PUT);
+            uint32_t get = *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET);
+            if (get == put)
+                return;
+        }
+        Sleep(0);
+    }
+}
+
 static DWORD WINAPI nv2a_ack_thread(LPVOID param)
 {
     volatile uint32_t *regs = (volatile uint32_t *)param;
+    g_nv2a_ack_regs = regs;
     while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
         nv2a_ack_flags(regs);
         if (xbox_nv2a_service_hook)
@@ -1507,6 +1527,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     if (get_written == 0xFFFFFFFFu || get_now != get_written)
                         nv2a_pb_resync(get_now);
                     if (put != last_put) {
+                        InterlockedExchange(&g_nv2a_pb_in_scan, 1);
                         /* Executor load over the last second (see
                          * nv2a_exec_busy_percent): the share of wall time
                          * spent executing pushbuffer commands. Near 100%
@@ -1528,6 +1549,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                     /* Consumed: now the space before PUT may be reused. */
                     *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_GET) = put;
                     get_written = put;
+                    InterlockedExchange(&g_nv2a_pb_in_scan, 0);
                     /* Periodic, because what the title submits at init is not
                      * what it submits once it is drawing a menu, and the
                      * question the survey answers is about the latter. */

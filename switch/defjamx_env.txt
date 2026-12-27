@@ -1,12 +1,12 @@
 # Def Jam: Fight for NY on Nintendo Switch: settings.
-# This file sits next to defjamx.nro (sdmc:/switch/defjamx/). One KEY=VALUE per
+# This file sits next to defjamx.nro (sdmc:/switch/defjamx_re/). One KEY=VALUE per
 # line; lines starting with # are ignored. Defaults match the built-in .nro
 # settings; change one thing at a time.
 
 # --- Game files ---------------------------------------------------------------
 
-# Where the extracted disc is (default: sdmc:/switch/defjamx/game).
-#DEFJAM_GAME_DIR=sdmc:/switch/defjamx/game
+# Where the extracted disc is (default: sdmc:/switch/defjamx_re/game).
+#DEFJAM_GAME_DIR=sdmc:/switch/defjamx_re/game
 
 # --- Clocks -------------------------------------------------------------------
 

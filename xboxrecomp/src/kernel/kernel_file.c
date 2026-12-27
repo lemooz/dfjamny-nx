@@ -29,6 +29,7 @@
 #include <fnmatch.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <time.h>
 #endif
 
@@ -1321,6 +1322,44 @@ static uint64_t io_now_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
+static uint64_t s_audio_io_reads, s_audio_io_bytes, s_audio_io_eof, s_audio_io_err;
+static int      s_audio_io_err_logged;
+
+static int is_audio_stream_path(const char *p)
+{
+    if (!p || !*p) return 0;
+    static const char *const keys[] = { "music", "speech", ".mus", ".asf", ".viv" };
+    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+        const char *needle = keys[k];
+        size_t nlen = strlen(needle);
+        for (const char *s = p; *s; s++) {
+            size_t i = 0;
+            while (i < nlen && s[i] &&
+                   tolower((unsigned char)s[i]) == (unsigned char)needle[i])
+                i++;
+            if (i == nlen) return 1;
+        }
+    }
+    return 0;
+}
+
+int xbox_audio_io_diag(char *buf, int cap)
+{
+    if (!buf || cap <= 0) return 0;
+    pthread_mutex_lock(&s_io_lock);
+    unsigned long long reads = (unsigned long long)s_audio_io_reads;
+    unsigned long long kb = (unsigned long long)(s_audio_io_bytes >> 10);
+    unsigned long long eof = (unsigned long long)s_audio_io_eof;
+    unsigned long long err = (unsigned long long)s_audio_io_err;
+    s_audio_io_reads = 0;
+    s_audio_io_bytes = 0;
+    s_audio_io_eof = 0;
+    s_audio_io_err = 0;
+    pthread_mutex_unlock(&s_io_lock);
+    return snprintf(buf, (size_t)cap, "reads=%llu bytes=%lluKB eof=%llu err=%llu",
+                    reads, kb, eof, err);
+}
+
 static void io_account(size_t len, int seek, uint64_t ns)
 {
     uint64_t now = io_now_ns();
@@ -1497,14 +1536,30 @@ NTSTATUS __stdcall xbox_NtReadFile(
 #endif
     }
     uint64_t t0 = s_io_stats ? io_now_ns() : 0;
+    const char *io_path = w32_handle_path(FileHandle);
+    int is_audio_io = is_audio_stream_path(io_path);
     ssize_t n;
 #if defined(__SWITCH__)
     uint32_t _vph = 0;
-    if (!ByteOffset && Length > 0 && Length <= 32768u && is_viv_path(w32_handle_path(FileHandle), &_vph))
+    if (!ByteOffset && Length > 0 && Length <= 32768u && is_viv_path(io_path, &_vph))
         n = viv_ra_read(fd, _vph, Buffer, Length);
     else
 #endif
         n = host_read(fd, Buffer, Length);
+    if (is_audio_io) {
+        pthread_mutex_lock(&s_io_lock);
+        s_audio_io_reads++;
+        if (n > 0) s_audio_io_bytes += (uint64_t)n;
+        else if (n == 0 && Length > 0) s_audio_io_eof++;
+        else if (n < 0) s_audio_io_err++;
+        int log_err = (n < 0 && s_audio_io_err_logged < 20);
+        if (log_err) s_audio_io_err_logged++;
+        pthread_mutex_unlock(&s_io_lock);
+        if (log_err) {
+            fprintf(stderr, "[AUDIO-IO] read err n=%zd errno=%d path=%s\n",
+                    n, errno, io_path ? io_path : "(null)");
+        }
+    }
     if (s_io_stats)
         io_account(n > 0 ? (size_t)n : 0, ByteOffset && ByteOffset->QuadPart >= 0,
                    io_now_ns() - t0);
@@ -2071,9 +2126,26 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
         ctx->dir = NULL;
     }
 
+    char ram_dpath[MAX_PATH];
+    const char *dpath_resolved = NULL;
+    {
+        int rslot = ram_handle_slot(FileHandle);
+        if (rslot >= 0) {
+            pthread_mutex_lock(&s_ram_lock);
+            if (s_ram_handles[rslot].used && s_ram_handles[rslot].file_idx < 0 &&
+                s_ram_handles[rslot].dir_path[0]) {
+                snprintf(ram_dpath, sizeof(ram_dpath), "%s", s_ram_handles[rslot].dir_path);
+                dpath_resolved = ram_dpath;
+            }
+            pthread_mutex_unlock(&s_ram_lock);
+        } else {
+            dpath_resolved = w32_handle_path(FileHandle);
+        }
+    }
+
     if (RestartScan || ctx->dir == NULL) {
         if (ctx->dir) { closedir(ctx->dir); ctx->dir = NULL; }
-        const char* dpath = w32_handle_path(FileHandle);
+        const char* dpath = dpath_resolved;
         if (!dpath) { ctx->handle = NULL; LeaveCriticalSection(&s_dir_cs); return STATUS_UNSUCCESSFUL; }
         ctx->dir = opendir(dpath);
         if (!ctx->dir) {
@@ -2094,7 +2166,7 @@ NTSTATUS __stdcall xbox_NtQueryDirectoryFile(
 
     /* Advance to the next entry matching the search pattern. */
     struct dirent* de;
-    const char* dpath = w32_handle_path(FileHandle);
+    const char* dpath = dpath_resolved;
     struct stat st;
     for (;;) {
         de = readdir(ctx->dir);

@@ -3494,6 +3494,9 @@ static int   s_ws_left_in_box = 1;
 static int   s_ws_left_agree = 0;
 static float s_ws_chyron_cur_x1 = -1e9f;
 static float s_ws_chyron_prev_x1 = -1e9f;
+/* [WIDE-DIAG] projected X/U coordinates for Main Menu right-edge transition fix. */
+float g_wide_diag_x0 = 0.0f, g_wide_diag_x1 = 0.0f, g_wide_diag_u0 = 0.0f, g_wide_diag_u1 = 0.0f;
+float g_ws_last_x0 = 0.0f, g_ws_last_x1 = 640.0f;
 
 void nv2a_ws_configure(float k, float hud_reach)
 {
@@ -3845,6 +3848,38 @@ static void raw_batch(void)
         if (!is_2d) {
             s_ws_frame_has_3d = 1;
         } else {
+            g_ws_last_x0 = x0; g_ws_last_x1 = x1;
+            if (rb.xform == 2 && nv <= 8 && (s_reg[0x1E60u / 4] & 0x1Fu)) {
+                float u0 = 1e9f, u1 = -1e9f;
+                for (i = 0; i < nv; i++) {
+                    VpOut o;
+                    if (direct) {
+                        float vtmp[16][4];
+                        uint16_t pm = present;
+                        memcpy(vtmp, s_gpu.attr_const, sizeof vtmp);
+                        while (pm) {
+                            uint32_t ak = (uint32_t)__builtin_ctz(pm);
+                            pm &= (uint16_t)(pm - 1u);
+                            if (direct & (1u << ak))
+                                fetch_attr(&s_gpu.attr[ak], lo + i, vtmp[ak]);
+                            else
+                                memcpy(vtmp[ak], s_raw_attrs + ((size_t)i * NV2A_RAW_ATTRS + ak) * 4u, 16);
+                        }
+                        vp_run(vtmp, &o);
+                    } else {
+                        vp_run((float (*)[4])(s_raw_attrs + (size_t)i * NV2A_RAW_ATTRS * 4), &o);
+                    }
+                    if (o.ok) {
+                        if (o.t0[0] < u0) u0 = o.t0[0];
+                        if (o.t0[0] > u1) u1 = o.t0[0];
+                    }
+                }
+                g_wide_diag_x0 = x0; g_wide_diag_x1 = x1;
+                g_wide_diag_u0 = u0; g_wide_diag_u1 = u1;
+            } else {
+                g_wide_diag_x0 = 0.0f; g_wide_diag_x1 = 0.0f;
+                g_wide_diag_u0 = 0.0f; g_wide_diag_u1 = 0.0f;
+            }
             uint32_t sp = s_reg[0x1E60u / 4];
             uint32_t fmt0 = s_reg[0x1B04u / 4];
             uint32_t ctl0 = s_reg[0x1B0Cu / 4];
@@ -3872,7 +3907,7 @@ static void raw_batch(void)
                 rb.ws_dy = -s_ws_left_tag;
                 rb.ws_mode = s_ws_left_in_box ? 1 : 2; /* CENTER over side fill, LEFT edge otherwise */
             } else if (x0 <= 2.0f && x1 >= 638.0f && y0 <= 2.0f && y1 >= 478.0f &&
-                       (s_ws_hud_frames > 0 || is_mul_vignette || !tex0_active || (tw0 <= 32u && th0 <= 32u))) {
+                       (s_ws_hud_frames > 0 || is_mul_vignette || ((!tex0_active || (tw0 <= 32u && th0 <= 32u)) && nv <= 6))) {
                 rb.ws_mode = 0; /* STRETCH full-screen fill / vignette (fight + cinematics) */
             } else if (s_ws_hud_frames > 0 && (x1 <= 300.0f || x0 >= 340.0f)) {
                 float h = y1 - y0;

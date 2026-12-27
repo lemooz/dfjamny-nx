@@ -35,7 +35,6 @@ __attribute__((weak)) float nv2a_dk_get_lod_bias(void) { return -0.25f; }
 __attribute__((weak)) void  nv2a_dk_set_lod_bias(float bias) { (void)bias; }
 __attribute__((weak)) float nv2a_dk_get_rcas(void) { return 0.35f; }
 __attribute__((weak)) void  nv2a_dk_set_rcas(float strength) { (void)strength; }
-__attribute__((weak)) int   nv2a_dk_get_rt_height(void) { return 480; }
 
 __attribute__((weak)) int   switch_nx_get_gpu_mhz(void) { return 307; }
 __attribute__((weak)) int   switch_nx_set_gpu_mhz(int mhz) { (void)mhz; return 0; }
@@ -45,8 +44,8 @@ __attribute__((weak)) void  xbox_nx_set_rumble(int on) { (void)on; }
 __attribute__((weak)) int   xbox_nx_get_nintendo_layout(void) { return 1; }
 __attribute__((weak)) void  xbox_nx_set_nintendo_layout(int on) { (void)on; }
 
-#define CFG_PATH "sdmc:/switch/defjamx/modmenu.cfg"
-#define CFG_TMP  "sdmc:/switch/defjamx/modmenu.cfg.tmp"
+#define CFG_PATH "sdmc:/switch/defjamx_re/modmenu.cfg"
+#define CFG_TMP  "sdmc:/switch/defjamx_re/modmenu.cfg.tmp"
 
 /* ABGR packed for little-endian DkImageFormat_RGBA8_Unorm */
 static inline uint32_t rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
@@ -83,21 +82,27 @@ static volatile int s_swallow_close_btn = 0;
 static volatile int s_dirty = 1;
 static int s_tab = 0;
 static int s_cursor[3] = { 0, 0, 0 };
-static int s_rt_height_cfg = 480;
 static int s_unlock_cfg = 0;
 static int s_ws_cfg = 1;
-static int s_boot_rt_height_cfg = 480;
+
+static int is_docked_mode(void)
+{
+#ifdef __SWITCH__
+    return appletGetOperationMode() == AppletOperationMode_Console ? 1 : 0;
+#else
+    return 0;
+#endif
+}
 static int s_boot_unlock_cfg = 0;
 static int s_boot_ws_cfg = 1;
 static int s_confirm_restart = 0;
 static int s_confirm_sel = 0; /* 0 = Sí, 1 = No */
 static volatile int s_restart_requested = 0;
-static char s_nro_path[256] = "sdmc:/switch/defjamx/defjamx.nro";
+static char s_nro_path[256] = "sdmc:/switch/defjamx_re/defjamx.nro";
 
 static int needs_restart(void)
 {
     return (s_unlock_cfg != s_boot_unlock_cfg) ||
-           (s_rt_height_cfg != s_boot_rt_height_cfg) ||
            (s_ws_cfg != s_boot_ws_cfg);
 }
 
@@ -351,10 +356,9 @@ static void draw_text_right(int x_right, int y_top, int px_size, uint32_t col, c
 static const int kAfSteps[] = { 1, 2, 4, 8, 16 };
 static const float kRcasSteps[] = { 0.0f, 0.25f, 0.35f, 0.50f, 0.75f, 1.0f };
 static const float kLodSteps[] = { -0.50f, -0.25f, 0.0f, 0.25f };
-static const int kRtSteps[] = { 480, 540, 720 };
 
 static const char *kTabNames[3] = { "MODS", "VIDEO", "SISTEMA" };
-static const int kTabCounts[3] = { 2, 6, 2 };
+static const int kTabCounts[3] = { 2, 5, 2 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -380,13 +384,14 @@ static float step_float(float cur, const float *arr, int n, int dir)
 
 void defjam_mod_menu_load_config(void)
 {
+    /* Automatic Portátil (480p) / Docked (540p) + SMAA 0.10 (optimized early-stencil + zero-copy) */
+    setenv("DEFJAM_RT_HEIGHT", is_docked_mode() ? "540" : "480", 1);
+    setenv("DEFJAM_SMAA", "1", 1);
+
     FILE *f = fopen(CFG_PATH, "r");
     if (!f) {
-        const char *rt = getenv("DEFJAM_RT_HEIGHT");
-        if (rt && *rt) s_rt_height_cfg = atoi(rt);
         const char *ws = getenv("RECOMP_WIDESCREEN");
         if (ws && *ws) s_ws_cfg = (*ws != '0') ? 1 : 0;
-        s_boot_rt_height_cfg = s_rt_height_cfg;
         s_boot_unlock_cfg = s_unlock_cfg;
         s_boot_ws_cfg = s_ws_cfg;
         return;
@@ -400,13 +405,7 @@ void defjam_mod_menu_load_config(void)
         size_t len = strlen(val);
         while (len > 0 && (val[len - 1] == '\n' || val[len - 1] == '\r'))
             val[--len] = '\0';
-        if (strcmp(line, "rt_height") == 0) {
-            int h = atoi(val);
-            if (h == 480 || h == 540 || h == 720) {
-                s_rt_height_cfg = h;
-                setenv("DEFJAM_RT_HEIGHT", val, 1);
-            }
-        } else if (strcmp(line, "af") == 0) {
+        if (strcmp(line, "af") == 0) {
             setenv("DEFJAM_AF", val, 1);
         } else if (strcmp(line, "rcas") == 0) {
             setenv("DEFJAM_RCAS", val, 1);
@@ -433,7 +432,6 @@ void defjam_mod_menu_load_config(void)
         }
     }
     fclose(f);
-    s_boot_rt_height_cfg = s_rt_height_cfg;
     s_boot_unlock_cfg = s_unlock_cfg;
     s_boot_ws_cfg = s_ws_cfg;
     fprintf(stderr, "[MODMENU] Loaded %s\n", CFG_PATH);
@@ -449,7 +447,6 @@ static void save_config(void)
     }
     fprintf(f, "# Def Jam NX Mod Menu settings\n");
     fprintf(f, "unlock_all=%d\n", s_unlock_cfg);
-    fprintf(f, "rt_height=%d\n", s_rt_height_cfg);
     fprintf(f, "af=%d\n", nv2a_dk_get_af());
     fprintf(f, "rcas=%.2f\n", nv2a_dk_get_rcas());
     fprintf(f, "lod_bias=%.2f\n", nv2a_dk_get_lod_bias());
@@ -496,10 +493,6 @@ static void activate_option(int tab, int row, int dir)
         case 4:
             s_ws_cfg = !s_ws_cfg;
             show_toast("Reinicia el juego para aplicar.", 3000);
-            break;
-        case 5:
-            s_rt_height_cfg = step_int(s_rt_height_cfg, kRtSteps, 3, dir);
-            show_toast("Resolución guardada. Reinicia el juego para aplicar.", 2600);
             break;
         }
     } else if (tab == 2) { /* SISTEMA */
@@ -585,15 +578,6 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
                 snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
             *desc = "Alterna entre pantalla panorámica 16:9 nativa y el formato 4:3 original (* requiere reiniciar).";
             *is_on = on;
-            break;
-        }
-        case 5: {
-            *label = "Resolución Interna";
-            if (s_rt_height_cfg != s_boot_rt_height_cfg)
-                snprintf(val, val_cap, "1280x%d *", s_rt_height_cfg);
-            else
-                snprintf(val, val_cap, "1280x%d", s_rt_height_cfg);
-            *desc = "Resolución interna de renderizado (* requiere reiniciar el juego para aplicar).";
             break;
         }
         }
@@ -730,7 +714,10 @@ static void render_menu(void)
 
     /* Option rows */
     int count = kTabCounts[s_tab];
-    const int row_x = rx + 16, row_w = rw - 32, row_h = 50, row_gap = 9;
+    const int row_x = rx + 16, row_w = rw - 32;
+    const int row_h = (count > 6) ? 44 : 50;
+    const int row_gap = (count > 6) ? 7 : 9;
+    const int pill_h = (count > 6) ? 28 : (row_h - 20);
     const int rows_y0 = tab_y + tab_h + 18;
     const char *sel_label = "";
     const char *sel_desc = "";
@@ -753,7 +740,7 @@ static void render_menu(void)
         if (sel)
             fill_rect(row_x, oy, 4, row_h, COL_GOLD);
 
-        draw_text(row_x + 16, oy + 15, 17, sel ? COL_TEXT : COL_TEXT_DIM, label);
+        draw_text(row_x + 16, oy + (row_h - 17) / 2, 17, sel ? COL_TEXT : COL_TEXT_DIM, label);
 
         /* Right value pill */
         uint32_t pill_bg = is_action ? COL_CRIMSON : (is_on ? COL_GREEN_BG : rgba(28, 25, 22, 255));
@@ -763,9 +750,10 @@ static void render_menu(void)
         int pw_pill = vw + 26;
         if (pw_pill < 76) pw_pill = 76;
         int px_pill = row_x + row_w - pw_pill - 12;
-        fill_rect(px_pill, oy + 10, pw_pill, row_h - 20, pill_bg);
-        stroke_rect(px_pill, oy + 10, pw_pill, row_h - 20, 1, pill_bd);
-        draw_text(px_pill + (pw_pill - vw) / 2, oy + 16, 15, pill_fg, val);
+        int py_pill = oy + (row_h - pill_h) / 2;
+        fill_rect(px_pill, py_pill, pw_pill, pill_h, pill_bg);
+        stroke_rect(px_pill, py_pill, pw_pill, pill_h, 1, pill_bd);
+        draw_text(px_pill + (pw_pill - vw) / 2, py_pill + (pill_h - 15) / 2, 15, pill_fg, val);
     }
 
     /* Draw description / toast wrapped inside the left poster card */
@@ -808,7 +796,7 @@ static void render_menu(void)
         draw_text(cx + (cw - tw) / 2, cy + 20, 20, COL_GOLD, title);
         fill_rect(cx + 28, cy + 52, cw - 56, 1, COL_GOLD_SOFT);
 
-        const char *msg = "Para aplicar estos cambios debes reiniciar el juego. ¿Cerrar ahora?";
+        const char *msg = "Para aplicar estos cambios debes reiniciar el juego. ¿Reiniciar ahora?";
         int mw = measure_text(msg, 15);
         if (mw <= cw - 48) {
             draw_text(cx + (cw - mw) / 2, cy + 72, 15, COL_TEXT, msg);
@@ -820,7 +808,7 @@ static void render_menu(void)
         const int by_btn = cy + 122;
         const int bx_yes = cx + (cw - (bw * 2 + bgap)) / 2;
         const int bx_no  = bx_yes + bw + bgap;
-        const char *labels[2] = { "CERRAR", "LUEGO" };
+        const char *labels[2] = { "REINICIAR", "LUEGO" };
         const int xs[2] = { bx_yes, bx_no };
         for (int i = 0; i < 2; i++) {
             int sel = (s_confirm_sel == i);

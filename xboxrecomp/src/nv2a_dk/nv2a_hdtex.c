@@ -6,7 +6,7 @@
  *   <root>/<pack>/textures/<64-hex-sha256>.(dds|png)
  *
  * Environment overrides:
- *   RECOMP_TEXTURE_ROOT / DEFJAM_TEXTURE_ROOT   (default: sdmc:/switch/defjamx/mods)
+ *   RECOMP_TEXTURE_ROOT / DEFJAM_TEXTURE_ROOT   (default: sdmc:/switch/defjamx_re/mods)
  *   RECOMP_TEXTURE_PACKS / DEFJAM_TEXTURE_PACKS (semicolon-separated; last wins)
  *   RECOMP_TEXTURE_ENABLED=0                    (disable all HD packs)
  */
@@ -21,6 +21,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SWITCH__
+#include <switch.h>
+static inline uint64_t hdtex_ticks(void) { return armGetSystemTick(); }
+#else
+static inline uint64_t hdtex_ticks(void) { return 0; }
+#endif
 
 #define HDTEX_PACK_MAX 32u
 
@@ -42,6 +48,9 @@ typedef struct {
     HdPackEntry    *ht;
     uint32_t        ht_cap;
     uint32_t        count;
+    uint64_t        file_size;
+    uint8_t        *ram_buf;
+    size_t          ram_ready;
 } HdPackArchive;
 
 static HdPackArchive s_archives[HDTEX_PACK_MAX];
@@ -289,6 +298,7 @@ static void free_pack_archives(void)
         if (a->fp)
             fclose(a->fp);
         pthread_mutex_destroy(&a->mu);
+        free(a->ram_buf);
         free(a->pack_dir);
         free(a->str_pool);
         free(a->ht);
@@ -436,7 +446,13 @@ static void load_pack_archive(const char *pack_dir)
     a->ht = ht;
     a->ht_cap = ht_cap;
     a->count = inserted;
-    fprintf(stderr, "[hdtex] mounted %s/textures.hdpack (%u entries)\n", pack_dir, inserted);
+    if (fseeko(fp, 0, SEEK_END) == 0) {
+        off_t sz = ftello(fp);
+        if (sz > 0)
+            a->file_size = (uint64_t)sz;
+    }
+    fprintf(stderr, "[hdtex] mounted %s/textures.hdpack (%u entries, %.1f MB)\n",
+            pack_dir, inserted, a->file_size / (1024.0 * 1024.0));
 }
 
 static const HdPackEntry *pack_archive_find(const HdPackArchive *a, const char *rel_path)
@@ -565,6 +581,9 @@ static void load_manifest(const char *pack_dir)
         fprintf(stderr, "[hdtex] loaded %u entries (%u wide) from %s\n", added, wadded, mpath);
 }
 
+static void preload_start(void);
+static void preload_shutdown(void);
+
 void nv2a_hdtex_init(const char *default_root)
 {
     nv2a_hdtex_shutdown();
@@ -658,10 +677,12 @@ void nv2a_hdtex_init(const char *default_root)
     if (s_count || s_wcount)
         fprintf(stderr, "[hdtex] ready: %u unique HD textures (%u wide rules) indexed from %s\n",
                 s_count, s_wcount, root);
+    preload_start();
 }
 
 void nv2a_hdtex_shutdown(void)
 {
+    preload_shutdown();
     if (s_count)
         fprintf(stderr, "[hdtex] stats: %u hits, %u misses\n", s_hits, s_misses);
     for (uint32_t i = 0; i < s_cap; i++)
@@ -857,41 +878,53 @@ static int load_dds_from_archives(const char *full_path, Nv2aHdTexImage *out)
         if (!raw_buf)
             return 0;
 
+        size_t ram_ready = __atomic_load_n(&a->ram_ready, __ATOMIC_ACQUIRE);
+        int in_ram = (a->ram_buf != NULL && e->offset + (uint64_t)e->comp_size <= ram_ready);
+
         if (e->flags == 0u) {
             if (e->comp_size != e->raw_size) {
                 free(raw_buf);
                 return 0;
             }
-            pthread_mutex_lock(&a->mu);
-            int ok = (fseeko(a->fp, (off_t)e->offset, SEEK_SET) == 0 &&
-                      fread(raw_buf, 1, e->raw_size, a->fp) == e->raw_size);
-            pthread_mutex_unlock(&a->mu);
-            if (!ok) {
-                free(raw_buf);
-                return 0;
-            }
-        } else {
-            static __thread uint8_t *t_comp_buf = NULL;
-            static __thread size_t   t_comp_cap = 0;
-            if (e->comp_size > t_comp_cap) {
-                uint8_t *nb = (uint8_t *)realloc(t_comp_buf, e->comp_size);
-                if (!nb) {
+            if (in_ram) {
+                memcpy(raw_buf, a->ram_buf + e->offset, e->raw_size);
+            } else {
+                pthread_mutex_lock(&a->mu);
+                int ok = (fseeko(a->fp, (off_t)e->offset, SEEK_SET) == 0 &&
+                          fread(raw_buf, 1, e->raw_size, a->fp) == e->raw_size);
+                pthread_mutex_unlock(&a->mu);
+                if (!ok) {
                     free(raw_buf);
                     return 0;
                 }
-                t_comp_buf = nb;
-                t_comp_cap = e->comp_size;
             }
-            uint8_t *comp_buf = t_comp_buf;
-            pthread_mutex_lock(&a->mu);
-            int ok = (fseeko(a->fp, (off_t)e->offset, SEEK_SET) == 0 &&
-                      fread(comp_buf, 1, e->comp_size, a->fp) == e->comp_size);
-            pthread_mutex_unlock(&a->mu);
-            if (!ok) {
-                free(raw_buf);
-                return 0;
+        } else {
+            const uint8_t *comp_ptr = NULL;
+            if (in_ram) {
+                comp_ptr = a->ram_buf + e->offset;
+            } else {
+                static __thread uint8_t *t_comp_buf = NULL;
+                static __thread size_t   t_comp_cap = 0;
+                if (e->comp_size > t_comp_cap) {
+                    uint8_t *nb = (uint8_t *)realloc(t_comp_buf, e->comp_size);
+                    if (!nb) {
+                        free(raw_buf);
+                        return 0;
+                    }
+                    t_comp_buf = nb;
+                    t_comp_cap = e->comp_size;
+                }
+                pthread_mutex_lock(&a->mu);
+                int ok = (fseeko(a->fp, (off_t)e->offset, SEEK_SET) == 0 &&
+                          fread(t_comp_buf, 1, e->comp_size, a->fp) == e->comp_size);
+                pthread_mutex_unlock(&a->mu);
+                if (!ok) {
+                    free(raw_buf);
+                    return 0;
+                }
+                comp_ptr = t_comp_buf;
             }
-            int dec = LZ4_decompress_safe((const char *)comp_buf, (char *)raw_buf,
+            int dec = LZ4_decompress_safe((const char *)comp_ptr, (char *)raw_buf,
                                           (int)e->comp_size, (int)e->raw_size);
             if (dec != (int)e->raw_size) {
                 free(raw_buf);
@@ -1093,6 +1126,118 @@ int nv2a_hdtex_load(const uint8_t hash[32], Nv2aHdTexImage *out)
     }
     return ok;
 }
+
+/* ── Background sequential RAM preloader (es-zarf + menu-ui-hd-wide + hd-fighter-portraits + hd-fighters) ── */
+#ifdef __SWITCH__
+#define HDTEX_PRELOAD_MAX 4u
+static pthread_t     s_preload_thread;
+static int           s_preload_started;
+static volatile int  s_preload_stop;
+static uint32_t      s_preload_arc_idxs[HDTEX_PRELOAD_MAX];
+static uint32_t      s_preload_arc_count;
+
+static void preload_one_archive(HdPackArchive *a)
+{
+    char apath[768];
+    snprintf(apath, sizeof apath, "%s/textures.hdpack", a->pack_dir);
+    FILE *pfp = fopen(apath, "rb");
+    if (!pfp)
+        return;
+    setvbuf(pfp, NULL, _IONBF, 0);
+
+    uint64_t t0 = hdtex_ticks();
+    size_t total = (size_t)a->file_size;
+    size_t done = 0;
+    const size_t chunk = 2u * 1024u * 1024u;
+    while (done < total && !__atomic_load_n(&s_preload_stop, __ATOMIC_ACQUIRE)) {
+        size_t want = (total - done < chunk) ? (total - done) : chunk;
+        size_t got = fread(a->ram_buf + done, 1, want, pfp);
+        if (got == 0)
+            break;
+        done += got;
+        __atomic_store_n(&a->ram_ready, done, __ATOMIC_RELEASE);
+        if (done < total && !__atomic_load_n(&s_preload_stop, __ATOMIC_ACQUIRE))
+            svcSleepThread(2000000ULL); /* 2 ms yield so intro video/audio stay smooth */
+    }
+    fclose(pfp);
+    double ms = (double)(hdtex_ticks() - t0) / 19200.0;
+    fprintf(stderr, "[hdtex] preload %s: %s (%.1f/%.1f MB in %.0f ms)\n",
+            (done == total) ? "done" : "stopped", a->pack_dir,
+            done / (1024.0 * 1024.0), total / (1024.0 * 1024.0), ms);
+}
+
+static void *preload_thread_main(void *arg)
+{
+    (void)arg;
+    for (uint32_t n = 0; n < s_preload_arc_count; n++) {
+        if (__atomic_load_n(&s_preload_stop, __ATOMIC_ACQUIRE))
+            break;
+        preload_one_archive(&s_archives[s_preload_arc_idxs[n]]);
+    }
+    return NULL;
+}
+
+static void preload_start(void)
+{
+    AppletType at = appletGetAppletType();
+    if (at != AppletType_Application && at != AppletType_SystemApplication)
+        return; /* Skip RAM preload in applet mode */
+    s_preload_arc_count = 0;
+    /* Priority: es-zarf (14 MB) -> menu-ui-hd-wide (334 MB) -> hd-fighter-portraits (301 MB) -> hd-fighters (240 MB) */
+    static const char *const k_targets[] = {
+        "es-zarf",
+        "menu-ui-hd-wide",
+        "hd-fighter-portraits",
+        "hd-fighters",
+    };
+    for (size_t t = 0; t < sizeof(k_targets) / sizeof(k_targets[0]); t++) {
+        for (uint32_t i = 0; i < s_archive_count && s_preload_arc_count < HDTEX_PRELOAD_MAX; i++) {
+            HdPackArchive *a = &s_archives[i];
+            if (!a->pack_dir || !strstr(a->pack_dir, k_targets[t]))
+                continue;
+            if (a->file_size == 0u || a->file_size > 400u * 1024u * 1024u)
+                continue;
+            uint8_t *buf = (uint8_t *)malloc((size_t)a->file_size);
+            if (!buf) {
+                fprintf(stderr, "[hdtex] preload skipped: OOM for %s (%.1f MB)\n",
+                        a->pack_dir, a->file_size / (1024.0 * 1024.0));
+                continue;
+            }
+            a->ram_buf = buf;
+            a->ram_ready = 0;
+            s_preload_arc_idxs[s_preload_arc_count++] = i;
+            fprintf(stderr, "[hdtex] preload queued: %s/textures.hdpack (%.1f MB)\n",
+                    a->pack_dir, a->file_size / (1024.0 * 1024.0));
+        }
+    }
+    if (!s_preload_arc_count)
+        return;
+    s_preload_stop = 0;
+    if (pthread_create(&s_preload_thread, NULL, preload_thread_main, NULL) == 0) {
+        s_preload_started = 1;
+    } else {
+        for (uint32_t n = 0; n < s_preload_arc_count; n++) {
+            HdPackArchive *a = &s_archives[s_preload_arc_idxs[n]];
+            free(a->ram_buf);
+            a->ram_buf = NULL;
+        }
+        s_preload_arc_count = 0;
+    }
+}
+
+static void preload_shutdown(void)
+{
+    if (!s_preload_started)
+        return;
+    __atomic_store_n(&s_preload_stop, 1, __ATOMIC_RELEASE);
+    pthread_join(s_preload_thread, NULL);
+    s_preload_started = 0;
+    s_preload_arc_count = 0;
+}
+#else
+static void preload_start(void) {}
+static void preload_shutdown(void) {}
+#endif
 
 void nv2a_hdtex_free_image(Nv2aHdTexImage *img)
 {

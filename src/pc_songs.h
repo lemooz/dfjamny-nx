@@ -13,8 +13,8 @@ extern "C" {
 #define PC_SONGS_MAX_ROWS 60
 
 /* Initialize songs after xbox_path_init():
- *   game_dir  = extracted disc root (e.g. sdmc:/switch/defjamx/game)
- *   data_root = Switch data root (e.g. sdmc:/switch/defjamx)
+ *   game_dir  = extracted disc root (e.g. sdmc:/switch/defjamx_re/game)
+ *   data_root = Switch data root (e.g. sdmc:/switch/defjamx_re)
  * Scans <data_root>/songs/ for .mp3/.flac/.ogg/.wav (up to 27 custom + Holler),
  * converts new/modified tracks into <data_root>/cache/songs/<id>/,
  * patches assets/djv2.sod chaining onto any prior redirect (language pack),

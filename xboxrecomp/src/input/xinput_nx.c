@@ -53,13 +53,14 @@
 
 #include "xinput_nx.h"
 
-#define NX_PADS 2   /* players */
-#define NX_SRCS 3   /* slots: handheld, No1, No2 */
+#define NX_PADS 4   /* players */
+#define NX_SRCS 5   /* slots: handheld, No1, No2, No3, No4 */
 
 static const HidNpadIdType s_src_id[NX_SRCS] = {
     HidNpadIdType_Handheld, HidNpadIdType_No1, HidNpadIdType_No2,
+    HidNpadIdType_No3, HidNpadIdType_No4,
 };
-static const char *const s_src_name[NX_SRCS] = { "handheld", "No1", "No2" };
+static const char *const s_src_name[NX_SRCS] = { "handheld", "No1", "No2", "No3", "No4" };
 
 static PadState s_src[NX_SRCS];
 static int      s_ready;
@@ -81,6 +82,8 @@ static void nx_pad_init(void)
         hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No1);
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No2);
+        hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No3);
+        hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No4);
     }
     for (i = 0; i < NX_SRCS; i++)
         padInitialize(&s_src[i], s_src_id[i]);
@@ -91,29 +94,32 @@ static void nx_pad_init(void)
  * now (see the top of the file). Called with s_lock held. */
 static void nx_assign(unsigned mask[NX_PADS])
 {
-    static unsigned shown[NX_PADS] = { ~0u, ~0u };
+    static unsigned shown[NX_PADS] = { ~0u, ~0u, ~0u, ~0u };
     unsigned on = 0;
-    int i, p;
+    int i, p, changed = 0;
 
+    for (i = 0; i < NX_PADS; i++)
+        mask[i] = 0;
     for (i = 0; i < NX_SRCS; i++)
         if (hidGetNpadStyleSet(s_src_id[i]))
             on |= 1u << i;
-    if (on & 4u) {                      /* No2 present: the usual split */
-        mask[0] = on & 3u;
-        mask[1] = 4u;
-        if (!mask[0]) {                 /* only No2: it is player 1 */
-            mask[0] = 4u;
-            mask[1] = 0;
-        }
-    } else if ((on & 3u) == 3u) {       /* handheld and No1: two players */
+
+    if (on & ~3u) {                     /* No2..No4 present: keep fixed slots */
+        mask[0] = on & 3u;              /* handheld + No1 share player 1 */
+        for (i = 2; i < NX_SRCS; i++)
+            mask[i - 1] = on & (1u << i); /* No2->P2, No3->P3, No4->P4 */
+    } else if ((on & 3u) == 3u) {       /* only handheld and No1: two players */
         mask[0] = 1u;
         mask[1] = 2u;
     } else {
         mask[0] = on;
-        mask[1] = 0;
     }
-    if (mask[0] != shown[0] || mask[1] != shown[1]) {
-        char line[96];
+
+    for (p = 0; p < NX_PADS; p++)
+        if (mask[p] != shown[p])
+            changed = 1;
+    if (changed) {
+        char line[160];
         int n = snprintf(line, sizeof line, "  [NX] pads:");
         for (p = 0; p < NX_PADS; p++) {
             n += snprintf(line + n, sizeof line - n, " player %d =", p + 1);
@@ -127,8 +133,8 @@ static void nx_assign(unsigned mask[NX_PADS])
                 n += snprintf(line + n, sizeof line - n, ";");
         }
         fprintf(stderr, "%s\n", line);
-        shown[0] = mask[0];
-        shown[1] = mask[1];
+        for (p = 0; p < NX_PADS; p++)
+            shown[p] = mask[p];
     }
 }
 
@@ -222,12 +228,6 @@ int xbox_nx_pad_read(unsigned port, uint16_t *digital, uint8_t analog[8],
 
     if (port >= NX_PADS)
         return 0;
-    if (defjam_mod_menu_is_open()) {
-        *digital = 0;
-        memset(analog, 0, 8);
-        memset(thumbs, 0, 4 * sizeof(int16_t));
-        return 1;
-    }
     mutexLock(&s_lock);
     if (!s_ready)
         nx_pad_init();
@@ -346,6 +346,8 @@ void xbox_nx_pad_rumble(unsigned port, uint16_t left, uint16_t right)
         { HidNpadIdType_Handheld, 0, 0, {{0}} },
         { HidNpadIdType_No1,      0, 0, {{0}} },
         { HidNpadIdType_No2,      0, 0, {{0}} },
+        { HidNpadIdType_No3,      0, 0, {{0}} },
+        { HidNpadIdType_No4,      0, 0, {{0}} },
     };
     HidVibrationDeviceHandle handles[2 * NX_SRCS];
     HidVibrationValue values[2 * NX_SRCS];

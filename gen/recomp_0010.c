@@ -17523,7 +17523,7 @@ loc_0005112F: ;
  * CC: cdecl, 1 params, returns int_or_void
  * Frame: standard_frame
  */
-void sub_00051140(void)
+void sub_00051140_gen(void)
 {
     uint32_t ebp = 0;
     ebp = g_ebp;  /* prologue saves caller's frame */

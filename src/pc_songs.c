@@ -23,6 +23,23 @@
 #include <unistd.h>
 #endif
 
+#ifdef __SWITCH__
+#include <switch.h>
+#else
+#include <time.h>
+#endif
+
+static uint64_t songs_now_ns(void)
+{
+#ifdef __SWITCH__
+    return armTicksToNs(armGetSystemTick());
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
 #include "pc_songs.h"
 #include "song_convert.h"
 #include "song_library.h"
@@ -680,6 +697,8 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
     char err[200];
     int nfound, converted = 0, failed = 0, off = 0;
     int to_convert = 0, conv_done = 0;
+    double scan_ms = 0.0, precheck_ms = 0.0, tags_ms = 0.0, convert_ms = 0.0;
+    uint64_t t_wall0 = songs_now_ns(), t0;
     SongTemplate tmpl[2];
     int have[2] = { 0, 0 };
     g_ncustom = 0;
@@ -688,8 +707,10 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
     if (room <= 0) return;
     SongEntry *found = (SongEntry *)calloc(SONG_LIBRARY_MAX, sizeof *found);
     if (!found) return;
+    t0 = songs_now_ns();
     nfound = song_library_scan(data_root, found, SONG_LIBRARY_MAX);
     prune_song_cache(data_root, found, nfound);
+    scan_ms = (double)(songs_now_ns() - t0) / 1e6;
     if (!nfound) {
         free(found);
         return;
@@ -697,6 +718,7 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
 #ifdef __SWITCH__
     /* Pre-count how many enabled songs need conversion so we only show the
      * Deko3D progress bar when there is actual audio conversion work to do. */
+    t0 = songs_now_ns();
     for (int i = 0, slots = 0; i < nfound && slots < room; i++) {
         char stamp_path[SONGS_PATH + 32], stamp[SONGS_PATH + 128], old[SONGS_PATH + 128] = "";
         long long size = 0, mtime = 0;
@@ -719,6 +741,7 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
         if (strcmp(old, stamp)) to_convert++;
         slots++;
     }
+    precheck_ms = (double)(songs_now_ns() - t0) / 1e6;
     if (to_convert > 0 && nv2a_dk_show_progress)
         nv2a_dk_show_progress(SONGS_PROG_LABEL, SONGS_PROG_NOTE, 0.0f, 0);
 #endif
@@ -735,7 +758,10 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
         if (have[mode] < 0) { failed++; continue; }
         SongTemplate *tp = &tmpl[mode];
         snprintf(c->id, sizeof c->id, "%s", found[i].id);
-        if (!file_meta(found[i].path, &size, &mtime) || !song_read_tags(found[i].path, &c->tags)) continue;
+        t0 = songs_now_ns();
+        int meta_ok = file_meta(found[i].path, &size, &mtime) && song_read_tags(found[i].path, &c->tags);
+        tags_ms += (double)(songs_now_ns() - t0) / 1e6;
+        if (!meta_ok) continue;
         snprintf(c->dir, sizeof c->dir, "%s/cache/songs/%s", data_root, c->id);
         snprintf(stamp_path, sizeof stamp_path, "%s/stamp.txt", c->dir);
         snprintf(stamp, sizeof stamp, "v%d t%08x s%lld m%lld %s %s\n", SONG_CONVERT_VERSION, tp->hash, size, mtime,
@@ -749,7 +775,9 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
             make_dirs(stamp_path);
             remove(stamp_path);
             fprintf(stderr, "[SONGS] converting %s (%s) ...\n", found[i].path, found[i].interactive ? "interactive" : "straight");
+            t0 = songs_now_ns();
             int ok = song_convert(found[i].path, c->dir, tp, mode, err, sizeof err);
+            convert_ms += (double)(songs_now_ns() - t0) / 1e6;
             conv_done++;
 #ifdef __SWITCH__
             if (to_convert > 0 && nv2a_dk_show_progress)
@@ -773,6 +801,8 @@ static void add_custom_songs(const char *data_root, const char *game_dir, int ro
     if (to_convert > 0 && conv_done < to_convert && nv2a_dk_show_progress)
         nv2a_dk_show_progress(SONGS_PROG_LABEL, SONGS_PROG_NOTE, 1.0f, 1);
 #endif
+    fprintf(stderr, "[SONGS-PROF] add_custom_songs: scan=%.1fms precheck=%.1fms tags=%.1fms convert=%.1fms (n=%d) wall=%.1fms\n",
+            scan_ms, precheck_ms, tags_ms, convert_ms, converted, (double)(songs_now_ns() - t_wall0) / 1e6);
     fprintf(stderr, "[SONGS] custom songs: %d file(s) found, %d in the game (%d converted now), %d turned off%s%s\n",
             nfound, g_ncustom, converted, off, failed ? ", some not usable" : "",
             nfound > g_ncustom + failed + off ? "; the rest past the room the game has" : "");

@@ -803,8 +803,11 @@ BOOL xbox_translate_path(const char* xbox_path, xbox_host_char* host_path_buf, D
     }
 
     /* The request as the title made it; the [FILE] line after the open pairs
-     * with it, the same as on the Win32 backend. */
-    fprintf(stderr, "  [PATH] %s\n", xbox_path);
+     * with it, the same as on the Win32 backend. Skip in RECOMP_QUIET=1 so
+     * runtime audio probes never stall combat on SD writes. */
+    extern int xbox_log_quiet(void);
+    if (!xbox_log_quiet())
+        fprintf(stderr, "  [PATH] %s\n", xbox_path);
 
     {
         int digit = xbox_partition_device_digit(xbox_path, 0);

@@ -10,7 +10,7 @@
  * Where it is
  * looked for:
  *   Windows/Linux: $DEFJAM_GAME_DIR, else ./game
- *   Switch:        sdmc:/switch/defjamx/game
+ *   Switch:        sdmc:/switch/defjamx_re/game
  */
 
 #ifdef _WIN32
@@ -36,6 +36,7 @@ void switch_boot(void);
 void switch_shutdown(void);
 void switch_sleep_ms(uint64_t ms);
 void switch_exit_process(void);
+int  switch_restart_application(void);
 void switch_error_dialog(const char *msg, const char *details);
 #elif !defined(_WIN32)
 int SDL_ShowSimpleMessageBox(uint32_t flags, const char *title, const char *message,
@@ -76,8 +77,8 @@ extern void xbox_path_init(const char *game_dir, const char *save_dir);
 
 
 #if defined(__SWITCH__)
-#  define DEFJAM_DEFAULT_GAME_DIR "sdmc:/switch/defjamx/game"
-#  define DEFJAM_DEFAULT_SAVE_DIR "sdmc:/switch/defjamx/save"
+#  define DEFJAM_DEFAULT_GAME_DIR "sdmc:/switch/defjamx_re/game"
+#  define DEFJAM_DEFAULT_SAVE_DIR "sdmc:/switch/defjamx_re/save"
 #else
 #  define DEFJAM_DEFAULT_GAME_DIR "game"
 #  define DEFJAM_DEFAULT_SAVE_DIR NULL
@@ -383,9 +384,10 @@ int main(int argc, char **argv)
 
         xa2_shutdown();
         nv2a_dk_shutdown();
-        fprintf(stderr, "[MODMENU] Clean exit returning 0 from main()\n");
+        fprintf(stderr, "[MODMENU] Clean restart via appletRestartProgram()\n");
         fflush(stderr);
         switch_shutdown();
+        switch_restart_application();
         return 0;
     }
 
@@ -435,12 +437,14 @@ static int game_main(void)
     setenv("RECOMP_VBLANK", "1", 0);
     setenv("RECOMP_AC97_READY", "plain", 0);
     setenv("RECOMP_USB", "1", 0);       /* the pad is on the MCPX's OHCI */
-    /* Four root ports, pads on 2 and 3: XAPI makes those players 1 and 2
+    /* Four root ports, pads on 2, 3, 0, 1: XAPI makes those players 1, 2, 3, 4
      * (measured: port 0 -> 3, 1 -> 4, 2 -> 1, 3 -> 2). The default port 0
      * was player 3, and the title screen only listens to player 1. */
     setenv("RECOMP_USB_NDP", "4", 0);
     setenv("RECOMP_USB_PORT", "2", 0);
     setenv("RECOMP_USB_PORT2", "3", 0);
+    setenv("RECOMP_USB_PORT3", "0", 0);
+    setenv("RECOMP_USB_PORT4", "1", 0);
     /* Native Hor+ 16:9 widescreen (src/widescreen.c + nv2a_dk 2D placement).
      * RECOMP_WIDESCREEN=0 reverts to exact 4:3. */
     setenv("RECOMP_WIDESCREEN", "1", 0);

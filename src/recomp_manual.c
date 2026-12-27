@@ -1230,6 +1230,9 @@ void sub_0004FD80(void) { song_jukebox_build(sub_0004FD80_gen); }
 extern void sub_00050E00_gen(void);
 void sub_00050E00(void) { song_jukebox_enable(sub_00050E00_gen); }
 
+extern void sub_00051140_gen(void);
+void sub_00051140(void) { song_jukebox_disable(sub_00051140_gen); }
+
 extern void sub_0004EEC0_gen(void);
 void sub_0004EEC0(void) { song_jukebox_play(sub_0004EEC0_gen); }
 
@@ -1354,7 +1357,8 @@ void sub_00034FA0(void)
 extern void sub_00017D90_gen(void);
 void sub_00017D90(void)
 {
-    if (MEM32(g_esp) == 0x000180BDu)
+    int is_port = (MEM32(g_esp) == 0x000180BDu);
+    if (is_port)
         defjam_portrait_begin(g_ecx, MEM32(g_esp + 4));
     sub_00017D90_gen();
 }

@@ -3,9 +3,9 @@
 # vendored patched uam (19 patches), and XRTEX01 HD texture replacement.
 #
 # Output:
-#   <SD_ROOT>/switch/defjamx/defjamx.nro
-#   <SD_ROOT>/switch/defjamx/defjamx_env.txt
-#   <SD_ROOT>/switch/defjamx/mods/    (drop Thunderstore HD packs here!)
+#   <SD_ROOT>/switch/defjamx_re/defjamx.nro
+#   <SD_ROOT>/switch/defjamx_re/defjamx_env.txt
+#   <SD_ROOT>/switch/defjamx_re/mods/    (drop Thunderstore HD packs here!)
 #
 # Environment:
 #   DEVKITPRO     default /opt/devkitpro
@@ -55,7 +55,7 @@ env -u CFLAGS -u CXXFLAGS -u LDFLAGS /usr/bin/cmake -S "$REPO" -B "$BUILD" -G Ni
 echo "[build_dk] compiling with -j$JOBS..."
 env -u CFLAGS -u CXXFLAGS -u LDFLAGS nice -n 10 ionice -c2 -n7 /usr/bin/ninja -C "$BUILD" -j"$JOBS"
 
-DEST="$SD/switch/defjamx"
+DEST="$SD/switch/defjamx_re"
 mkdir -p "$DEST/mods"
 cp "$BUILD/defjam_recomp.nro" "$DEST/defjamx.nro"
 [ -e "$DEST/defjamx_env.txt" ] || cp "$REPO/switch/defjamx_env.txt" "$DEST/defjamx_env.txt"

@@ -23,6 +23,8 @@ __attribute__((weak)) int  xbox_ram_save_is_enabled(void) { return 0; }
 __attribute__((weak)) uint32_t xbox_ram_save_write_count(void) { return 0; }
 
 #define DEBUG_FLAG_VA 0x0039C1DAu
+#define SUBSYS_TABLE_VA 0x002FB148u
+#define SUBSYS_PROFILE_IDX 0x18u
 
 static volatile int s_unlock_active = 0;
 static volatile int s_unlock_pending = 0;
@@ -124,6 +126,18 @@ static void run_unlock_now(void)
     g_esp = saved_esp;
     g_eax = saved_eax; g_ecx = saved_ecx; g_edx = saved_edx;
     g_ebx = saved_ebx; g_esi = saved_esi; g_edi = saved_edi;
+
+    /* Suppress beginner FirstTimeHelp popups in RAM unlock mode only. */
+    uint32_t subsys18 = MEM32(SUBSYS_TABLE_VA + SUBSYS_PROFILE_IDX * 4u);
+    if (subsys18) {
+        uint32_t profile = MEM32(subsys18 + 4u);
+        if (profile) {
+            MEM8(profile + 0x60u) = 1; /* TUTOR_WPN_DESC */
+            MEM8(profile + 0x61u) = 1; /* TUTOR_BLAZIN_DESC */
+            MEM8(profile + 0x62u) = 1; /* TUTOR_KO_DESC */
+        }
+    }
+
     s_runs++;
     if (s_runs == 1 || s_runs == 10 || s_runs == 100) {
         fprintf(stderr, "[UNLOCK-RAM] sub_000158F0 run %lu (RAM writes intercepted: %u)\n",

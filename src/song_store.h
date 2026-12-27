@@ -16,6 +16,7 @@ void song_store_on_funccall(const char *text);
 void song_store_build_playlist(void (*builder)(void), int shuffled);
 void song_store_set_playlist(void (*set)(void));
 void song_store_playlist_built(void);
+void song_jukebox_disable(void (*original)(void));
 
 void song_jukebox_build(void (*original)(void));
 void song_jukebox_enable(void (*original)(void));

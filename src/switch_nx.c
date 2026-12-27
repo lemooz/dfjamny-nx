@@ -6,9 +6,9 @@
  * Event, Thread...).
  *
  *   logs      an nxlink host when the NRO was started with `nxlink -s`,
- *             otherwise sdmc:/switch/defjamx/defjamx_log.txt, every line
+ *             otherwise sdmc:/switch/defjamx_re/defjamx_log.txt, every line
  *             stamped with seconds since boot
- *   settings  sdmc:/switch/defjamx/defjamx_env.txt, KEY=VALUE per line, '#'
+ *   settings  sdmc:/switch/defjamx_re/defjamx_env.txt, KEY=VALUE per line, '#'
  *             comments -- a console has no environment
  *   loading   the game's logo from boot until the title first draws, on
  *             the window the renderer then takes over -- not a black screen
@@ -31,7 +31,7 @@
 
 #include "apu_xaudio2.h"
 
-#define DEFJAM_SWITCH_DIR "sdmc:/switch/defjamx"
+#define DEFJAM_SWITCH_DIR "sdmc:/switch/defjamx_re"
 
 extern ptrdiff_t g_xbox_mem_offset;
 extern char __start__[];
@@ -298,6 +298,25 @@ static void perf_report(void)
         fprintf(stderr, "[perf] APU ring voices: %u of %u samples stale (%u.%02u%%)\n",
                 st, tot, tot ? (unsigned)(100ull * st / tot) : 0,
                 tot ? (unsigned)(10000ull * st / tot % 100) : 0);
+    }
+    {
+        int mcpx_apu_voice_diag(char *buf, int cap);
+        int xbox_audio_io_diag(char *buf, int cap);
+        extern void *xbox_GetMemoryBase(void);
+        char vb2[512];
+        mcpx_apu_voice_diag(vb2, sizeof vb2);
+        fprintf(stderr, "[perf] APU voices: %s\n", vb2);
+        char ab[128];
+        xbox_audio_io_diag(ab, sizeof ab);
+        float vol_music = -1.0f, vol_sfx = -1.0f, vol_voice = -1.0f;
+        uint8_t *base = (uint8_t *)xbox_GetMemoryBase();
+        if (base) {
+            memcpy(&vol_music, base + 0x34037Cu, sizeof(float));
+            memcpy(&vol_sfx, base + 0x33EA54u, sizeof(float));
+            memcpy(&vol_voice, base + 0x33EC20u, sizeof(float));
+        }
+        fprintf(stderr, "[perf] audio IO/mixer: %s | vol music=%.2f sfx=%.2f voice=%.2f\n",
+                ab, (double)vol_music, (double)vol_sfx, (double)vol_voice);
     }
     last_frames = f;
     {
@@ -795,7 +814,7 @@ static u64 s_prof_after;        /* RECOMP_NX_PROFILE_AFTER=<s>: ticks since boot
  * pauses each busy thread (svcSetThreadActivity), reads its pc, lr and the
  * return address one frame up (x29 chain) with svcGetThreadContext3, and
  * lets it run again. "Busy" is re-decided every 100 ms from the thread tick
- * counts: over 10% of a core. Samples go to sdmc:/switch/defjamx/prof.bin
+ * counts: over 10% of a core. Samples go to sdmc:/switch/defjamx_re/prof.bin
  * every 10 s as 32-byte records (thread slot, pc, lr, 5 return addresses, as offsets
  * into the NRO), and the log names the slots; tools/prof_report.py turns
  * the file into per-function tables with the ELF. Nothing is resolved on
@@ -822,7 +841,7 @@ static void prof_flush(void)
     FILE *f;
     if (!s_prof_n)
         return;
-    f = fopen("sdmc:/switch/defjamx/prof.bin", "ab");
+    f = fopen("sdmc:/switch/defjamx_re/prof.bin", "ab");
     if (f) {
         fwrite(s_prof, sizeof s_prof[0], s_prof_n, f);
         fclose(f);
@@ -839,7 +858,7 @@ static void prof_thread(void *arg)
     int busy[MAXT] = {0}, n = 0, i;
     u64 t_list = 0, t_flush = armGetSystemTick(), freq = armGetSystemTickFreq();
     (void)arg;
-    remove("sdmc:/switch/defjamx/prof.bin");
+    remove("sdmc:/switch/defjamx_re/prof.bin");
     for (;;) {
         u64 now;
         svcSleepThread(1000000ull);
@@ -1493,6 +1512,15 @@ int switch_set_next_load(const char *nro_path)
 void switch_exit_process(void)
 {
     svcExitProcess();
+}
+
+int switch_restart_application(void)
+{
+    AppletType at = appletGetAppletType();
+    if (at != AppletType_Application && at != AppletType_SystemApplication)
+        return 0;
+    Result rc = appletRestartProgram(NULL, 0);
+    return R_SUCCEEDED(rc) ? 1 : 0;
 }
 
 static int s_shutdown_done = 0;

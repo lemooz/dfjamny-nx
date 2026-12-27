@@ -22,9 +22,170 @@
 #include "song_convert.h"
 
 #if !defined(_WIN32)
+#include <pthread.h>
 #include <strings.h>
 #define _stricmp strcasecmp
 #endif
+
+#ifdef __SWITCH__
+#include <switch.h>
+#else
+#include <time.h>
+#endif
+
+/* ---- lightweight multi-core parallel helper ------------------------------------------------- */
+
+typedef void (*SongWorkFn)(void *ctx, int worker_id, int nworkers);
+
+typedef struct {
+    SongWorkFn fn;
+    void *ctx;
+    int worker_id;
+    int nworkers;
+    int *gate;
+} SongWorkerArg;
+
+#if defined(__SWITCH__)
+static void song_worker_trampoline(void *p)
+{
+    SongWorkerArg *a = (SongWorkerArg *)p;
+    while (__atomic_load_n(a->gate, __ATOMIC_ACQUIRE) == 0)
+        svcSleepThread(10000);
+    a->fn(a->ctx, a->worker_id, __atomic_load_n(&a->nworkers, __ATOMIC_RELAXED));
+}
+
+static int song_worker_count(void)
+{
+    u64 mask = 0;
+    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)))
+        return 1;
+    int n = 0;
+    for (int c = 0; c < 4; c++)
+        if (mask & (1ULL << c)) n++;
+    return n > 0 ? n : 1;
+}
+
+static void song_parallel_run(int max_workers, SongWorkFn fn, void *ctx)
+{
+    if (max_workers <= 1) { fn(ctx, 0, 1); return; }
+    u64 mask = 0;
+    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) {
+        fn(ctx, 0, 1);
+        return;
+    }
+    int cur = (int)svcGetCurrentProcessorNumber();
+    int cores[3];
+    int nspawn = 0;
+    int want = max_workers - 1;
+    if (want > 3) want = 3;
+    for (int c = 0; c < 4 && nspawn < want; c++) {
+        if (c == cur) continue;
+        if (mask & (1ULL << c)) cores[nspawn++] = c;
+    }
+    if (nspawn == 0) { fn(ctx, 0, 1); return; }
+    Thread th[3];
+    SongWorkerArg args[3];
+    int gate = 0;
+    int started = 0;
+    for (int i = 0; i < nspawn; i++) {
+        args[started].fn = fn;
+        args[started].ctx = ctx;
+        args[started].worker_id = started + 1;
+        args[started].nworkers = 1;
+        args[started].gate = &gate;
+        if (R_SUCCEEDED(threadCreate(&th[started], song_worker_trampoline, &args[started], NULL, 0x20000, 0x2C, cores[i]))) {
+            if (R_SUCCEEDED(threadStart(&th[started])))
+                started++;
+            else
+                threadClose(&th[started]);
+        }
+    }
+    int total_workers = started + 1;
+    for (int i = 0; i < started; i++)
+        __atomic_store_n(&args[i].nworkers, total_workers, __ATOMIC_RELAXED);
+    __atomic_store_n(&gate, 1, __ATOMIC_RELEASE);
+    fn(ctx, 0, total_workers);
+    for (int i = 0; i < started; i++) {
+        threadWaitForExit(&th[i]);
+        threadClose(&th[i]);
+    }
+}
+#elif !defined(_WIN32)
+static void *song_worker_trampoline(void *p)
+{
+    SongWorkerArg *a = (SongWorkerArg *)p;
+    while (__atomic_load_n(a->gate, __ATOMIC_ACQUIRE) == 0)
+        sched_yield();
+    a->fn(a->ctx, a->worker_id, __atomic_load_n(&a->nworkers, __ATOMIC_RELAXED));
+    return NULL;
+}
+
+static int song_worker_count(void) { return 4; }
+
+static void song_parallel_run(int max_workers, SongWorkFn fn, void *ctx)
+{
+    if (max_workers <= 1) { fn(ctx, 0, 1); return; }
+    int want = max_workers - 1;
+    if (want > 3) want = 3;
+    pthread_t th[3];
+    SongWorkerArg args[3];
+    int gate = 0;
+    int started = 0;
+    for (int i = 0; i < want; i++) {
+        args[started].fn = fn;
+        args[started].ctx = ctx;
+        args[started].worker_id = started + 1;
+        args[started].nworkers = 1;
+        args[started].gate = &gate;
+        if (pthread_create(&th[started], NULL, song_worker_trampoline, &args[started]) == 0)
+            started++;
+    }
+    int total_workers = started + 1;
+    for (int i = 0; i < started; i++)
+        __atomic_store_n(&args[i].nworkers, total_workers, __ATOMIC_RELAXED);
+    __atomic_store_n(&gate, 1, __ATOMIC_RELEASE);
+    fn(ctx, 0, total_workers);
+    for (int i = 0; i < started; i++)
+        pthread_join(th[i], NULL);
+}
+#else
+static int song_worker_count(void) { return 1; }
+static void song_parallel_run(int max_workers, SongWorkFn fn, void *ctx)
+{
+    (void)max_workers;
+    fn(ctx, 0, 1);
+}
+#endif
+
+static uint64_t song_now_ns(void)
+{
+#ifdef __SWITCH__
+    return armTicksToNs(armGetSystemTick());
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+typedef struct {
+    double read_ms;
+    double decode_ms;
+    double resample_ms;
+    unsigned src_rate;
+    unsigned src_ch;
+    size_t in_bytes;
+    size_t out_frames;
+} SongDecodeProf;
+
+typedef struct {
+    double filter_ms;
+    double eaxa_ms;
+    double silence_ms;
+    double pieces_txt_ms;
+    uint32_t lanes;
+    uint32_t pieces;
+} SongPiecesProf;
 
 #include "../thirdparty/audio-decoders/dr_mp3.h"
 #include "../thirdparty/audio-decoders/dr_flac.h"
@@ -86,6 +247,9 @@ static int write_all(const char *path, const void *data, size_t n)
     char part[1100];
     snprintf(part, sizeof part, "%s.part", path);
     FILE *f = open_utf8(part, "wb");
+#ifdef __SWITCH__
+    if (f) setvbuf(f, NULL, _IONBF, 0);
+#endif
     int ok = f && fwrite(data, 1, n, f) == n;
     if (f && fclose(f)) ok = 0;
     if (!ok) { remove(part); return 0; }
@@ -371,16 +535,81 @@ int song_read_tags(const char *path, SongTags *out)
 
 /* ---- decoding --------------------------------------------------------------------------------- */
 
+typedef struct {
+    const int16_t *pcm;
+    int16_t *st;
+    size_t out_frames;
+    uint64_t count;
+    unsigned ch;
+    unsigned rate;
+} ResampleCtx;
+
+static void resample_worker(void *p, int wid, int nworkers)
+{
+    ResampleCtx *r = (ResampleCtx *)p;
+    size_t chunk = (r->out_frames + (size_t)nworkers - 1) / (size_t)nworkers;
+    size_t start = (size_t)wid * chunk;
+    size_t end = start + chunk;
+    if (end > r->out_frames) end = r->out_frames;
+    const double step = (double)r->rate / (double)RATE;
+    const uint64_t count = r->count;
+    const int16_t *pcm = r->pcm;
+    int16_t *st = r->st;
+    if (r->ch == 2) {
+        for (size_t i = start; i < end; i++) {
+            double pos = (double)i * step;
+            size_t a = (size_t)pos;
+            double f = pos - (double)a;
+            double f1 = 1.0 - f;
+            size_t b = a + 1 < count ? a + 1 : a;
+            double v0 = pcm[a * 2 + 0] * f1 + pcm[b * 2 + 0] * f;
+            double v1 = pcm[a * 2 + 1] * f1 + pcm[b * 2 + 1] * f;
+            st[i * 2 + 0] = (int16_t)(v0 < -32768 ? -32768 : v0 > 32767 ? 32767 : v0);
+            st[i * 2 + 1] = (int16_t)(v1 < -32768 ? -32768 : v1 > 32767 ? 32767 : v1);
+        }
+    } else if (r->ch == 1) {
+        for (size_t i = start; i < end; i++) {
+            double pos = (double)i * step;
+            size_t a = (size_t)pos;
+            double f = pos - (double)a;
+            size_t b = a + 1 < count ? a + 1 : a;
+            double v = pcm[a] * (1.0 - f) + pcm[b] * f;
+            int16_t s = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+            st[i * 2 + 0] = s;
+            st[i * 2 + 1] = s;
+        }
+    } else {
+        const unsigned ch = r->ch;
+        for (size_t i = start; i < end; i++) {
+            double pos = (double)i * step;
+            size_t a = (size_t)pos;
+            double f = pos - (double)a;
+            double f1 = 1.0 - f;
+            size_t b = a + 1 < count ? a + 1 : a;
+            double v0 = pcm[a * ch + 0] * f1 + pcm[b * ch + 0] * f;
+            double v1 = pcm[a * ch + 1] * f1 + pcm[b * ch + 1] * f;
+            st[i * 2 + 0] = (int16_t)(v0 < -32768 ? -32768 : v0 > 32767 ? 32767 : v0);
+            st[i * 2 + 1] = (int16_t)(v1 < -32768 ? -32768 : v1 > 32767 ? 32767 : v1);
+        }
+    }
+}
+
 /* Decoded, stereo, 44.1 kHz: frames * 2 int16. */
-static int16_t *decode_file(const char *path, size_t *frames, char *err, size_t errn)
+static int16_t *decode_file(const char *path, size_t *frames, SongDecodeProf *prof, char *err, size_t errn)
 {
     uint8_t *d;
     size_t n;
     int16_t *pcm = NULL;
     unsigned ch = 0, rate = 0;
     uint64_t count = 0;
+    uint64_t t0, t1;
     *frames = 0;
+    if (prof) memset(prof, 0, sizeof *prof);
+    t0 = song_now_ns();
     if (!read_all(path, &d, &n, MAX_FILE)) { fail(err, errn, "cannot read the file"); return NULL; }
+    t1 = song_now_ns();
+    if (prof) { prof->read_ms = (double)(t1 - t0) / 1e6; prof->in_bytes = n; }
+    t0 = t1;
     if (ext_is(path, "mp3")) {
         drmp3_config cfg;
         drmp3_uint64 c = 0;
@@ -401,25 +630,38 @@ static int16_t *decode_file(const char *path, size_t *frames, char *err, size_t 
         if (got > 0) { pcm = out; ch = (unsigned)c2; rate = (unsigned)r2; count = (uint64_t)got; }
         else free(out);
     }
+    t1 = song_now_ns();
+    if (prof) { prof->decode_ms = (double)(t1 - t0) / 1e6; prof->src_rate = rate; prof->src_ch = ch; }
     free(d);
     if (!pcm || !ch || !rate || !count) { free(pcm); fail(err, errn, "not a music file this game can read"); return NULL; }
     if (count / rate > MAX_SECONDS) count = (uint64_t)MAX_SECONDS * rate;
     if (count < (uint64_t)MIN_SECONDS * rate) { free(pcm); fail(err, errn, "shorter than 5 seconds"); return NULL; }
     /* Stereo at 44.1 kHz (linear interpolation; most files are 44.1 kHz already). */
+    t0 = song_now_ns();
     size_t out_frames = (size_t)(count * RATE / rate);
-    int16_t *st = (int16_t *)malloc(out_frames * 2 * sizeof *st);
-    if (!st) { free(pcm); fail(err, errn, "out of memory"); return NULL; }
-    for (size_t i = 0; i < out_frames; i++) {
-        double pos = (double)i * rate / RATE;
-        size_t a = (size_t)pos;
-        double f = pos - (double)a;
-        size_t b = a + 1 < count ? a + 1 : a;
-        for (int c = 0; c < 2; c++) {
-            unsigned src = ch == 1 ? 0 : (unsigned)c;
-            double v = pcm[a * ch + src] * (1.0 - f) + pcm[b * ch + src] * f;
-            st[i * 2 + c] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
+    int16_t *st = NULL;
+    if (rate == RATE && ch == 2) {
+        st = pcm;
+        pcm = NULL;
+    } else {
+        st = (int16_t *)malloc(out_frames * 2 * sizeof *st);
+        if (!st) { free(pcm); fail(err, errn, "out of memory"); return NULL; }
+        if (rate == RATE && ch == 1) {
+            for (size_t i = 0; i < out_frames; i++) {
+                int16_t s = pcm[i];
+                st[i * 2 + 0] = s;
+                st[i * 2 + 1] = s;
+            }
+        } else {
+            int nw = song_worker_count();
+            if (nw > 4) nw = 4;
+            if (out_frames < 262144) nw = 1;
+            ResampleCtx rctx = { pcm, st, out_frames, count, ch, rate };
+            song_parallel_run(nw, resample_worker, &rctx);
         }
     }
+    t1 = song_now_ns();
+    if (prof) { prof->resample_ms = (double)(t1 - t0) / 1e6; prof->out_frames = out_frames; }
     free(pcm);
     *frames = out_frames;
     return st;
@@ -431,35 +673,48 @@ static const int32_t k_c1[4] = { 0, 240, 460, 392 }, k_c2[4] = { 0, 0, -208, -22
 
 void song_eaxa_frame(const int16_t *x, int n, int32_t *h1, int32_t *h2, uint8_t out[15])
 {
+    int32_t xs[28];
+    int32_t xs8[28];
+    for (int i = 0; i < 28; i++) {
+        int32_t s = i < n ? x[i] : 0;
+        xs[i] = s;
+        xs8[i] = s << 8;
+    }
     int64_t best = -1;
     int bf = 0, bs = 0;
     uint8_t bn[28] = {0};
-    int32_t bh1 = *h1, bh2 = *h2;
-    for (int f = 0; f < 4; f++)
+    int32_t h1_init = *h1, h2_init = *h2;
+    int32_t bh1 = h1_init, bh2 = h2_init;
+    for (int f = 0; f < 4 && best != 0; f++) {
+        const int32_t c1 = k_c1[f], c2 = k_c2[f];
         for (int sh = 0; sh <= 12; sh++) {
-            int32_t a = *h1, b = *h2;
-            int64_t err = 0, q = (int64_t)1 << (20 - sh);
+            int32_t a = h1_init, b = h2_init;
+            int64_t err = 0;
+            const int k = 20 - sh;
+            const int32_t half = 1 << (k - 1);
             uint8_t nib[28];
             int i;
             for (i = 0; i < 28; i++) {
-                int32_t s = i < n ? x[i] : 0;
-                int64_t pred = (int64_t)k_c1[f] * a + (int64_t)k_c2[f] * b;
-                int64_t nn = (int64_t)floor(((double)s * 256.0 - (double)pred) / (double)q + 0.5);
+                int32_t pred = c1 * a + c2 * b;
+                int32_t nn = ((xs8[i] - pred) + half) >> k;
                 if (nn < -8) nn = -8;
-                if (nn > 7) nn = 7;
-                int64_t v = (nn * q + pred) >> 8;
+                else if (nn > 7) nn = 7;
+                int32_t v = ((nn << k) + pred) >> 8;
                 if (v < -32768) v = -32768;
-                if (v > 32767) v = 32767;
-                err += (v - s) * (v - s);
+                else if (v > 32767) v = 32767;
+                int64_t d = (int64_t)(v - xs[i]);
+                err += d * d;
                 if (best >= 0 && err >= best) break;
                 nib[i] = (uint8_t)(nn & 15);
                 b = a;
-                a = (int32_t)v;
+                a = v;
             }
             if (i == 28 && (best < 0 || err < best)) {
                 best = err; bf = f; bs = sh; memcpy(bn, nib, 28); bh1 = a; bh2 = b;
+                if (best == 0) break;
             }
         }
+    }
     out[0] = (uint8_t)(bf << 4 | bs);
     for (int i = 0; i < 14; i++) out[1 + i] = (uint8_t)(bn[2 * i] << 4 | bn[2 * i + 1]);
     *h1 = bh1;
@@ -468,15 +723,22 @@ void song_eaxa_frame(const int16_t *x, int n, int32_t *h1, int32_t *h2, uint8_t 
 
 typedef struct { uint8_t *p; size_t n, cap; } Buf;
 
+static int buf_reserve(Buf *b, size_t need)
+{
+    if (need <= b->cap) return 1;
+    size_t cap = b->cap ? b->cap : (1u << 20);
+    while (cap < need) cap *= 2;
+    uint8_t *p = (uint8_t *)realloc(b->p, cap);
+    if (!p) return 0;
+    b->p = p;
+    b->cap = cap;
+    return 1;
+}
+
 static int buf_add(Buf *b, const void *data, size_t n)
 {
     if (b->n + n > b->cap) {
-        size_t cap = b->cap ? b->cap : 1 << 20;
-        while (cap < b->n + n) cap *= 2;
-        uint8_t *p = (uint8_t *)realloc(b->p, cap);
-        if (!p) return 0;
-        b->p = p;
-        b->cap = cap;
+        if (!buf_reserve(b, b->n + n)) return 0;
     }
     if (data) memcpy(b->p + b->n, data, n);
     else memset(b->p + b->n, 0, n);
@@ -484,10 +746,23 @@ static int buf_add(Buf *b, const void *data, size_t n)
     return 1;
 }
 
+static size_t stream_exact_bytes(const SongTemplate *t, size_t frames)
+{
+    size_t total = t->header_n + 12 + 8; /* hdr + SCCl + SCEl */
+    for (size_t s = 0; s < frames; s += BLOCK) {
+        uint32_t n = (uint32_t)(frames - s < BLOCK ? frames - s : BLOCK);
+        uint32_t fr = (n + 27) / 28;
+        total += 20 + 2 * (4 + (size_t)fr * 15);
+    }
+    return total;
+}
+
 /* One SCHl stream of frames stereo samples at pcm: the template's header with the sample count
  * and rate set, SCCl, SCDl blocks (split channels, each with its two history words), SCEl. */
 static int write_stream(Buf *out, const SongTemplate *t, const int16_t *pcm, size_t frames)
 {
+    size_t need = out->n + stream_exact_bytes(t, frames);
+    if (need > out->cap && !buf_reserve(out, need)) return 0;
     uint8_t hdr[128];
     memcpy(hdr, t->header, t->header_n);
     for (size_t i = 12; i < t->header_n;) {
@@ -504,10 +779,11 @@ static int write_stream(Buf *out, const SongTemplate *t, const int16_t *pcm, siz
     uint8_t cc[12] = { 'S', 'C', 'C', 'l' };
     wr32le(cc + 4, 12);
     wr32le(cc + 8, blocks);
-    if (!buf_add(out, hdr, t->header_n) || !buf_add(out, cc, 12)) return 0;
+    uint8_t *dst = out->p + out->n;
+    memcpy(dst, hdr, t->header_n); dst += t->header_n;
+    memcpy(dst, cc, 12); dst += 12;
     int32_t h1[2] = {0, 0}, h2[2] = {0, 0};
     int16_t chan[BLOCK];
-    uint8_t frame[15];
     for (size_t s = 0; s < frames; s += BLOCK) {
         uint32_t n = (uint32_t)(frames - s < BLOCK ? frames - s : BLOCK);
         uint32_t fr = (n + 27) / 28, chsize = 4 + fr * 15;
@@ -516,20 +792,23 @@ static int write_stream(Buf *out, const SongTemplate *t, const int16_t *pcm, siz
         wr32le(head + 8, n);
         wr32le(head + 12, 0);
         wr32le(head + 16, chsize);
-        if (!buf_add(out, head, 20)) return 0;
+        memcpy(dst, head, 20); dst += 20;
         for (int c = 0; c < 2; c++) {
             uint8_t hist[4] = { (uint8_t)h1[c], (uint8_t)(h1[c] >> 8), (uint8_t)h2[c], (uint8_t)(h2[c] >> 8) };
-            for (uint32_t i = 0; i < n; i++) chan[i] = pcm[(s + i) * 2 + c];
-            if (!buf_add(out, hist, 4)) return 0;
+            const int16_t *sp = pcm + s * 2 + c;
+            for (uint32_t i = 0; i < n; i++) chan[i] = sp[i * 2];
+            memcpy(dst, hist, 4); dst += 4;
             for (uint32_t f = 0; f < fr; f++) {
                 int left = (int)(n - f * 28);
-                song_eaxa_frame(chan + f * 28, left < 28 ? left : 28, &h1[c], &h2[c], frame);
-                if (!buf_add(out, frame, 15)) return 0;
+                song_eaxa_frame(chan + f * 28, left < 28 ? left : 28, &h1[c], &h2[c], dst);
+                dst += 15;
             }
         }
     }
     uint8_t end[8] = { 'S', 'C', 'E', 'l', 8, 0, 0, 0 };
-    return buf_add(out, end, 8);
+    memcpy(dst, end, 8); dst += 8;
+    out->n = (size_t)(dst - out->p);
+    return 1;
 }
 
 /* ---- the template's map ------------------------------------------------------------------------ */
@@ -744,45 +1023,150 @@ static int16_t *lane_pcm(const int16_t *pcm, size_t frames, int lane)
  * lane_map (its chain's place, scaled to K). out_dir/pieces.txt lists the pieces for the play-time
  * remap (song_plan).
  */
+typedef struct {
+    const int16_t *src;
+    size_t frames;
+    size_t P;
+    size_t piece_aligned_bytes;
+    const size_t *edges;
+    const SongTemplate *t;
+    uint32_t K;
+    Buf *piece_buf;
+    int next_k;
+    int fail_flag;
+} PieceWorkCtx;
+
+static void piece_encode_worker(void *p, int wid, int nworkers)
+{
+    (void)wid;
+    (void)nworkers;
+    PieceWorkCtx *ctx = (PieceWorkCtx *)p;
+    int16_t *tail = NULL;
+    for (;;) {
+        uint32_t k = (uint32_t)__atomic_fetch_add(&ctx->next_k, 1, __ATOMIC_RELAXED);
+        if (k >= ctx->K) break;
+        if (__atomic_load_n(&ctx->fail_flag, __ATOMIC_RELAXED)) break;
+        const int16_t *piece = ctx->src + ctx->edges[k] * 2;
+        if (ctx->edges[k] + ctx->P > ctx->frames) {
+            if (!tail) {
+                tail = (int16_t *)calloc(ctx->P * 2, sizeof *tail);
+                if (!tail) { __atomic_store_n(&ctx->fail_flag, 1, __ATOMIC_RELAXED); break; }
+            } else {
+                memset(tail, 0, ctx->P * 2 * sizeof *tail);
+            }
+            size_t have = ctx->edges[k] < ctx->frames ? ctx->frames - ctx->edges[k] : 0;
+            if (have) memcpy(tail, ctx->src + ctx->edges[k] * 2, have * 2 * sizeof *tail);
+            piece = tail;
+        }
+        Buf *b = &ctx->piece_buf[k];
+        b->p = (uint8_t *)malloc(ctx->piece_aligned_bytes);
+        b->n = 0;
+        b->cap = b->p ? ctx->piece_aligned_bytes : 0;
+        if (!b->p || !write_stream(b, ctx->t, piece, ctx->P) ||
+            !buf_add(b, NULL, (STREAM_ALIGN - b->n % STREAM_ALIGN) % STREAM_ALIGN)) {
+            __atomic_store_n(&ctx->fail_flag, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+    free(tail);
+}
+
+typedef struct {
+    const int16_t *pcm;
+    size_t frames;
+    int16_t *out[3];
+    int next_lane;
+    int fail_flag;
+} LaneFilterCtx;
+
+static void lane_filter_worker(void *p, int wid, int nworkers)
+{
+    (void)wid;
+    (void)nworkers;
+    LaneFilterCtx *ctx = (LaneFilterCtx *)p;
+    for (;;) {
+        int l = __atomic_fetch_add(&ctx->next_lane, 1, __ATOMIC_RELAXED);
+        if (l >= 3) break;
+        if (__atomic_load_n(&ctx->fail_flag, __ATOMIC_RELAXED)) break;
+        ctx->out[l] = lane_pcm(ctx->pcm, ctx->frames, l + 1);
+        if (!ctx->out[l]) {
+            __atomic_store_n(&ctx->fail_flag, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+}
+
 static int convert_pieces(const int16_t *pcm, size_t frames, const SongTemplate *t, const MapInfo *m, int interactive,
-                          uint8_t *mpf, Buf *mus, const char *out_dir, char *err, size_t errn)
+                          uint8_t *mpf, Buf *mus, const char *out_dir, SongPiecesProf *prof, char *err, size_t errn)
 {
     static uint32_t off[4][256], ms[4][256];
     static LaneMap lm;
     size_t edges[257];
     uint32_t K = m->nfull < 256 ? m->nfull : 256, lanes = interactive ? 4 : 1;
+    uint64_t t0, t1;
+    if (prof) { memset(prof, 0, sizeof *prof); prof->lanes = lanes; prof->pieces = K; }
     if (interactive && !lane_map(t->mpf, t->mpf_n, m, &lm)) return fail(err, errn, "the interactive template's map is not one this version reads");
     /* Every piece the same length, as the game's own songs' segments are (the last one padded
      * with silence): P frames, a whole number of 28-sample frames. */
     size_t P = (frames + K - 1) / K;
     P += (28 - P % 28) % 28;
     for (uint32_t k = 0; k <= K; k++) edges[k] = (size_t)k * P;
-    int16_t *tail = (int16_t *)calloc(P * 2, sizeof *tail);
-    if (!tail) return fail(err, errn, "out of memory");
+    const size_t piece_raw_bytes = stream_exact_bytes(t, P);
+    const size_t piece_aligned_bytes = (piece_raw_bytes + STREAM_ALIGN - 1) & ~(size_t)(STREAM_ALIGN - 1);
+    const size_t F = RATE - RATE % 28;                            /* a second of silence */
+    const size_t silence_raw_bytes = stream_exact_bytes(t, F);
+    const size_t silence_aligned_bytes = (silence_raw_bytes + STREAM_ALIGN - 1) & ~(size_t)(STREAM_ALIGN - 1);
+    uint32_t total = K * lanes, lane_of[256];
+    uint32_t extra_silence = (m->track0 < 256 ? m->track0 : 256) > total ? (m->track0 < 256 ? m->track0 : 256) - total : 0;
+
+    if (!buf_reserve(mus, (size_t)total * piece_aligned_bytes + (size_t)extra_silence * silence_aligned_bytes))
+        return fail(err, errn, "out of memory");
+
+    int16_t *filtered[3] = { NULL, NULL, NULL };
+    if (lanes > 1) {
+        t0 = song_now_ns();
+        LaneFilterCtx lctx = { pcm, frames, { NULL, NULL, NULL }, 0, 0 };
+        song_parallel_run(3, lane_filter_worker, &lctx);
+        for (int i = 0; i < 3; i++) filtered[i] = lctx.out[i];
+        t1 = song_now_ns();
+        if (prof) prof->filter_ms += (double)(t1 - t0) / 1e6;
+        if (lctx.fail_flag) {
+            for (int i = 0; i < 3; i++) free(filtered[i]);
+            return fail(err, errn, "out of memory");
+        }
+    }
+
+    int nw = song_worker_count();
+    if (nw > 4) nw = 4;
+    if ((int)K < nw) nw = (int)K;
+
     for (uint32_t lane = 0; lane < lanes; lane++) {
-        int16_t *src = lane ? lane_pcm(pcm, frames, (int)lane) : (int16_t *)pcm;
-        if (!src) { free(tail); return fail(err, errn, "out of memory"); }
+        const int16_t *src = lane ? filtered[lane - 1] : pcm;
+        Buf piece_buf[256];
+        memset(piece_buf, 0, sizeof piece_buf);
+        t0 = song_now_ns();
+        PieceWorkCtx pctx = { src, frames, P, piece_aligned_bytes, edges, t, K, piece_buf, 0, 0 };
+        song_parallel_run(nw, piece_encode_worker, &pctx);
+        if (pctx.fail_flag) {
+            for (uint32_t k = 0; k < K; k++) free(piece_buf[k].p);
+            for (int i = 0; i < 3; i++) free(filtered[i]);
+            return fail(err, errn, "out of memory");
+        }
         for (uint32_t k = 0; k < K; k++) {
             size_t at = mus->n;
-            const int16_t *piece = src + edges[k] * 2;
-            if (edges[k] + P > frames) {                          /* the last piece: padded */
-                size_t have = edges[k] < frames ? frames - edges[k] : 0;
-                memset(tail, 0, P * 2 * sizeof *tail);
-                if (have) memcpy(tail, src + edges[k] * 2, have * 2 * sizeof *tail);
-                piece = tail;
-            }
-            if (!write_stream(mus, t, piece, P) ||
-                !buf_add(mus, NULL, (STREAM_ALIGN - mus->n % STREAM_ALIGN) % STREAM_ALIGN)) {
-                if (lane) free(src);
-                free(tail);
+            if (!buf_add(mus, piece_buf[k].p, piece_buf[k].n)) {
+                for (uint32_t j = k; j < K; j++) free(piece_buf[j].p);
+                for (int i = 0; i < 3; i++) free(filtered[i]);
                 return fail(err, errn, "out of memory");
             }
+            free(piece_buf[k].p);
             off[lane][k] = (uint32_t)(at / 0x80);
             ms[lane][k] = (uint32_t)(P * 1000 / RATE);
         }
-        if (lane) free(src);
+        t1 = song_now_ns();
+        if (prof) prof->eaxa_ms += (double)(t1 - t0) / 1e6;
     }
-    free(tail);
+    for (int i = 0; i < 3; i++) free(filtered[i]);
     /*
      * The sample table: sample i names piece i in file order (the last piece for the samples past
      * the pieces), so consecutive entries step through main.mus exactly as the game's own songs'
@@ -792,9 +1176,8 @@ static int convert_pieces(const int16_t *pcm, size_t frames, const SongTemplate 
      * Which piece plays when is the play-time remap's (song_cursor.c), and a sample's lane (which
      * filter the game's route chose) is listed in pieces.txt.
      */
-    uint32_t total = K * lanes, lane_of[256];
-    const size_t F = RATE - RATE % 28;                            /* a second of silence */
-    int16_t *quiet = NULL;
+    Buf silence_buf = {0};
+    t0 = song_now_ns();
     for (uint32_t i = 0; i < m->track0 && i < 256; i++) {
         lane_of[i] = interactive ? (uint32_t)lm.lane[i] & 3 : 0;
         if (i < total) {
@@ -805,16 +1188,28 @@ static int convert_pieces(const int16_t *pcm, size_t frames, const SongTemplate 
         /* Samples past the pieces (minitrack2 has 64 for 48 pieces) each get a stream of their
          * own after them, so every entry steps forward: the game played nothing at all for a
          * table whose last entries named one piece. The remap gives them pieces when they play. */
-        size_t at = mus->n;
-        if (!quiet && !(quiet = (int16_t *)calloc(F * 2, sizeof *quiet))) return fail(err, errn, "out of memory");
-        if (!write_stream(mus, t, quiet, F) || !buf_add(mus, NULL, (STREAM_ALIGN - mus->n % STREAM_ALIGN) % STREAM_ALIGN)) {
+        if (!silence_buf.p) {
+            int16_t *quiet = (int16_t *)calloc(F * 2, sizeof *quiet);
+            int ok_s = quiet && write_stream(&silence_buf, t, quiet, F) &&
+                       buf_add(&silence_buf, NULL, (STREAM_ALIGN - silence_buf.n % STREAM_ALIGN) % STREAM_ALIGN);
             free(quiet);
+            if (!ok_s) {
+                free(silence_buf.p);
+                return fail(err, errn, "out of memory");
+            }
+        }
+        size_t at = mus->n;
+        if (!buf_add(mus, silence_buf.p, silence_buf.n)) {
+            free(silence_buf.p);
             return fail(err, errn, "out of memory");
         }
         wr32le(mpf + m->samples_table + i * 8, (uint32_t)(at / 0x80));
         wr32le(mpf + m->samples_table + i * 8 + 4, (uint32_t)(F * 1000 / RATE));
     }
-    free(quiet);
+    t1 = song_now_ns();
+    if (prof) prof->silence_ms = (double)(t1 - t0) / 1e6;
+    free(silence_buf.p);
+    t0 = song_now_ns();
     char file[1100];
     snprintf(file, sizeof file, "%s/pieces.txt", out_dir);
     FILE *f = open_utf8(file, "w");
@@ -825,6 +1220,8 @@ static int convert_pieces(const int16_t *pcm, size_t frames, const SongTemplate 
     for (uint32_t i = 0; i < m->track0 && i < 256; i++) fprintf(f, "lane %u %u\n", i, lane_of[i]);
     int ok = !ferror(f);
     if (fclose(f) || !ok) return fail(err, errn, "cannot write the converted song");
+    t1 = song_now_ns();
+    if (prof) prof->pieces_txt_ms = (double)(t1 - t0) / 1e6;
     return 1;
 }
 
@@ -856,7 +1253,7 @@ int song_plan(const uint8_t *mpf, size_t n, const char *pieces_txt, SongPlan *p)
 
 /* ---- the template from the dump ----------------------------------------------------------------- */
 
-static int big_find(const char *viv, const char *name, uint8_t **data, size_t *n, size_t limit)
+static int big_find(const char *viv, const char *name, uint8_t **data, size_t *n, size_t limit, size_t max_read)
 {
     FILE *f = open_utf8(viv, "rb");
     uint8_t h[16];
@@ -875,8 +1272,9 @@ static int big_find(const char *viv, const char *name, uint8_t **data, size_t *n
                     const char *nm = (const char *)dir + p + 8;
                     size_t nl = strnlen(nm, hlen - 16 - p - 8);
                     if (!_stricmp(nm, name) && len && len <= limit) {
-                        *data = (uint8_t *)malloc(len);
-                        if (*data && !fseek(f, (long)off, SEEK_SET) && fread(*data, 1, len, f) == len) { *n = len; ok = 1; }
+                        size_t want = (max_read && max_read < len) ? max_read : len;
+                        *data = (uint8_t *)malloc(want);
+                        if (*data && !fseek(f, (long)off, SEEK_SET) && fread(*data, 1, want, f) == want) { *n = want; ok = 1; }
                         else { free(*data); *data = NULL; }
                         break;
                     }
@@ -913,13 +1311,22 @@ int song_template_load(const char *game_dir, int interactive, SongTemplate *t, c
     snprintf(names[3], sizeof names[3], "music\\%s\\main.mus", song);
     uint8_t *got[4] = {0};
     size_t len[4] = {0};
+    double res_ms[4] = {0, 0, 0, 0};
+    uint64_t t_tmpl0 = song_now_ns();
     memset(t, 0, sizeof *t);
     for (int v = 0; v < 5; v++) {
         char viv[1024];
         snprintf(viv, sizeof viv, "%s/audio/music%d.viv", game_dir, v);
         for (int k = 0; k < 4; k++)
-            if (!got[k]) big_find(viv, names[k], &got[k], &len[k], k == 3 ? (64u << 20) : (4u << 20));
+            if (!got[k]) {
+                uint64_t tr0 = song_now_ns();
+                big_find(viv, names[k], &got[k], &len[k], k == 3 ? (64u << 20) : (4u << 20), k == 3 ? sizeof t->header : 0);
+                res_ms[k] += (double)(song_now_ns() - tr0) / 1e6;
+            }
     }
+    fprintf(stderr, "[SONGS-PROF] template(mode=%d): total=%.1fms (mpf=%.1f load=%.1f ovl=%.1f main=%.1f main_bytes=%zu)\n",
+            interactive, (double)(song_now_ns() - t_tmpl0) / 1e6,
+            res_ms[0], res_ms[1], res_ms[2], res_ms[3], len[3]);
     if (!got[0] || !got[1] || !got[2] || !got[3] || len[3] < 64 || memcmp(got[3], "SCHl", 4) ||
         rd32le(got[3] + 4) > sizeof t->header || rd32le(got[3] + 4) < 16) {
         for (int k = 0; k < 4; k++) free(got[k]);
@@ -944,26 +1351,89 @@ int song_template_load(const char *game_dir, int interactive, SongTemplate *t, c
 /* Match measured median loudness of all 33 retail songs in music0-4.viv:
  *   median RMS  = -13.56 dBFS  (avg -14.08, range -22.16 .. -10.01)
  *   median peak =  -0.63 dBFS  (avg  -1.02, max   0.00) */
+typedef struct {
+    int16_t *pcm;
+    size_t total;
+    double gain;
+    int actual_workers;
+    uint64_t sum_sq[4];
+    size_t active[4];
+    int32_t peak[4];
+    int32_t out_peak[4];
+} NormCtx;
+
+static void norm_stats_worker(void *p, int wid, int nworkers)
+{
+    NormCtx *c = (NormCtx *)p;
+    if (wid == 0) c->actual_workers = nworkers;
+    size_t chunk = (c->total + (size_t)nworkers - 1) / (size_t)nworkers;
+    size_t start = (size_t)wid * chunk;
+    size_t end = start + chunk;
+    if (end > c->total) end = c->total;
+    uint64_t sq = 0;
+    size_t act = 0;
+    int32_t pk = 0;
+    const int16_t *pcm = c->pcm;
+    for (size_t i = start; i < end; i++) {
+        int32_t s = pcm[i];
+        int32_t a = s < 0 ? -s : s;
+        if (a > pk) pk = a;
+        if (a > 130) {
+            sq += (uint64_t)(s * s);
+            act++;
+        }
+    }
+    c->sum_sq[wid] = sq;
+    c->active[wid] = act;
+    c->peak[wid] = pk;
+}
+
+static void norm_apply_worker(void *p, int wid, int nworkers)
+{
+    NormCtx *c = (NormCtx *)p;
+    if (wid == 0) c->actual_workers = nworkers;
+    size_t chunk = (c->total + (size_t)nworkers - 1) / (size_t)nworkers;
+    size_t start = (size_t)wid * chunk;
+    size_t end = start + chunk;
+    if (end > c->total) end = c->total;
+    const double gain = c->gain;
+    int16_t *pcm = c->pcm;
+    int32_t out_pk = 0;
+    for (size_t i = start; i < end; i++) {
+        double v = (double)pcm[i] * gain;
+        if (v >  32767.0) v =  32767.0;
+        if (v < -32768.0) v = -32768.0;
+        int16_t s = (int16_t)lrint(v);
+        int32_t a = s < 0 ? -s : s;
+        if (a > out_pk) out_pk = a;
+        pcm[i] = s;
+    }
+    c->out_peak[wid] = out_pk;
+}
+
 static void normalize_pcm_to_retail(int16_t *pcm, size_t frames)
 {
     if (!pcm || !frames) return;
     const size_t total = frames * 2;
-    double sum_sq = 0.0;
+    int nw = song_worker_count();
+    if (nw > 4) nw = 4;
+    if (total < 262144) nw = 1;
+    NormCtx nctx;
+    memset(&nctx, 0, sizeof nctx);
+    nctx.pcm = pcm;
+    nctx.total = total;
+    song_parallel_run(nw, norm_stats_worker, &nctx);
+    uint64_t sum_sq_int = 0;
     size_t active = 0;
     int32_t peak = 0;
-    for (size_t i = 0; i < total; i++) {
-        int32_t s = pcm[i];
-        int32_t a = s < 0 ? -s : s;
-        if (a > peak) peak = a;
-        /* Gate out near-silence (<-48 dBFS) so long fades/intros don't skew RMS. */
-        if (a > 130) {
-            double v = (double)s / 32768.0;
-            sum_sq += v * v;
-            active++;
-        }
+    for (int w = 0; w < nctx.actual_workers; w++) {
+        sum_sq_int += nctx.sum_sq[w];
+        active += nctx.active[w];
+        if (nctx.peak[w] > peak) peak = nctx.peak[w];
     }
     if (active < 44100 || peak < 256) return;
 
+    double sum_sq = (double)sum_sq_int / (32768.0 * 32768.0);
     double rms = sqrt(sum_sq / (double)active);
     double rms_db = 20.0 * log10(rms + 1e-12);
     double peak_db = 20.0 * log10((double)peak / 32768.0 + 1e-12);
@@ -985,16 +1455,12 @@ static void normalize_pcm_to_retail(int16_t *pcm, size_t frames)
         return;
     }
 
+    nctx.gain = gain;
+    nctx.actual_workers = 0;
+    song_parallel_run(nw, norm_apply_worker, &nctx);
     int32_t out_peak = 0;
-    for (size_t i = 0; i < total; i++) {
-        double v = (double)pcm[i] * gain;
-        if (v >  32767.0) v =  32767.0;
-        if (v < -32768.0) v = -32768.0;
-        int16_t s = (int16_t)lrint(v);
-        int32_t a = s < 0 ? -s : s;
-        if (a > out_peak) out_peak = a;
-        pcm[i] = s;
-    }
+    for (int w = 0; w < nctx.actual_workers; w++)
+        if (nctx.out_peak[w] > out_peak) out_peak = nctx.out_peak[w];
     fprintf(stderr, "[SONGS] normalized: rms %.1f -> %.1f dBFS, peak %.1f -> %.1f dBFS (gain %+.1f dB)\n",
             rms_db, rms_db + gain_db, peak_db,
             20.0 * log10((double)out_peak / 32768.0 + 1e-12), gain_db);
@@ -1006,25 +1472,51 @@ int song_convert(const char *path, const char *out_dir, const SongTemplate *t, i
     MapInfo m;
     char file[1100];
     int ok = 0;
+    SongDecodeProf dp;
+    SongPiecesProf pp;
+    memset(&dp, 0, sizeof dp);
+    memset(&pp, 0, sizeof pp);
+    uint64_t t_all0 = song_now_ns(), t0, t1;
+    double norm_ms = 0.0, write_main_ms = 0.0, write_other_ms = 0.0;
     if (!map_info(t->mpf, t->mpf_n, &m)) return fail(err, errn, "the template's map is not one this version reads");
-    int16_t *pcm = decode_file(path, &frames, err, errn);
+    int16_t *pcm = decode_file(path, &frames, &dp, err, errn);
     if (!pcm) return 0;
+    t0 = song_now_ns();
     normalize_pcm_to_retail(pcm, frames);
+    t1 = song_now_ns();
+    norm_ms = (double)(t1 - t0) / 1e6;
     uint8_t *mpf = (uint8_t *)malloc(t->mpf_n);
     Buf mus = {0};
     if (!mpf) { free(pcm); return fail(err, errn, "out of memory"); }
     memcpy(mpf, t->mpf, t->mpf_n);
     if (interactive != t->interactive) { fail(err, errn, "the template does not match the song's mode"); goto done; }
-    if (!convert_pieces(pcm, frames, t, &m, interactive, mpf, &mus, out_dir, err, errn)) goto done;
+    if (!convert_pieces(pcm, frames, t, &m, interactive, mpf, &mus, out_dir, &pp, err, errn)) goto done;
+    t0 = song_now_ns();
     snprintf(file, sizeof file, "%s/main.mus", out_dir);
     if (!write_all(file, mus.p, mus.n)) { fail(err, errn, "cannot write the converted song"); goto done; }
+    t1 = song_now_ns();
+    write_main_ms = (double)(t1 - t0) / 1e6;
+    t0 = t1;
     snprintf(file, sizeof file, "%s/loading0.mus", out_dir);
     if (!write_all(file, t->loading, t->loading_n)) { fail(err, errn, "cannot write the converted song"); goto done; }
     snprintf(file, sizeof file, "%s/overlay0.mus", out_dir);
     if (!write_all(file, t->overlay, t->overlay_n)) { fail(err, errn, "cannot write the converted song"); goto done; }
     snprintf(file, sizeof file, "%s/tune.mpf", out_dir);          /* last: it marks a whole song */
     if (!write_all(file, mpf, t->mpf_n)) { fail(err, errn, "cannot write the converted song"); goto done; }
+    t1 = song_now_ns();
+    write_other_ms = (double)(t1 - t0) / 1e6;
     ok = 1;
+    fprintf(stderr,
+            "[SONGS-PROF] convert(%s) in=%uHz/%uch/%.1fKB frames=%zu(%.1fs) lanes=%u pieces=%u main=%.2fMB | "
+            "read=%.1f decode=%.1f resample=%.1f norm=%.1f filter=%.1f eaxa=%.1f silence=%.1f txt=%.1f "
+            "wr_main=%.1f wr_oth=%.1f total=%.1fms\n",
+            interactive ? "interactive" : "straight",
+            dp.src_rate, dp.src_ch, (double)dp.in_bytes / 1024.0,
+            frames, (double)frames / (double)RATE, pp.lanes, pp.pieces,
+            (double)mus.n / (1024.0 * 1024.0),
+            dp.read_ms, dp.decode_ms, dp.resample_ms, norm_ms,
+            pp.filter_ms, pp.eaxa_ms, pp.silence_ms, pp.pieces_txt_ms,
+            write_main_ms, write_other_ms, (double)(song_now_ns() - t_all0) / 1e6);
 done:
     free(pcm);
     free(mpf);

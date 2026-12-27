@@ -548,13 +548,35 @@ void song_jukebox_build(void (*original)(void))
         if ((s & 3) && (s & 0xFC) != 0xFC && !taken[i]) O[no++] = MEM32(keys + i * 4);
     }
     for (uint32_t i = 0; i < no; i++) MEM32(0x3A07B0 + c++ * 4) = O[i];
+    int on = on_count(store);
     for (uint32_t i = 0; i < nu; i++) {
         int k = find_key(store, U[i]);
         MEM32(0x3A07B0 + c * 4) = U[i];
-        if (k >= 0) MEM8(states + k) = (uint8_t)((c << 2) | 3);
+        if (k >= 0) {
+            uint8_t st = (on < (int)ON_LIMIT) ? 3 : 2;
+            if (st == 3) on++;
+            MEM8(states + k) = (uint8_t)((c << 2) | st);
+        }
         c++;
     }
     for (uint32_t i = 0; i < nt; i++) MEM32(0x3A07B0 + c++ * 4) = T[i];
+    /* Guard PlaySong (sub_0004EEC0): its stack array at esp+0x60 holds 35 pointers + NULL before
+     * the 16-byte entity strings at esp+0xF0. Existing saves with >ON_LIMIT songs on would
+     * overflow esp+0xF0 and crash; trim the tail down to ON_LIMIT so any song can still be
+     * swapped in via the Beatbox. */
+    int kept = 0, trimmed = 0;
+    for (uint32_t i = 0; i < no + nu; i++) {
+        int k = find_key(store, MEM32(0x3A07B0 + i * 4));
+        if (k < 0) continue;
+        uint8_t s = MEM8(states + k);
+        if ((s & 3) == 1 || (s & 3) == 3) {
+            if (kept < (int)ON_LIMIT) kept++;
+            else { MEM8(states + k) = (uint8_t)((s & 0xFC) | 2); trimmed++; }
+        }
+    }
+    if (trimmed)
+        fprintf(stderr, "[SONGS] jukebox: trimmed %d excess song(s) to %u on (PlaySong stack limit)\n",
+                trimmed, ON_LIMIT);
     MEM32(j + 4) = c;
     MEM32(j + 0x3C) = no + nu;
     for (uint32_t i = c; i < 0x80; i++) MEM32(0x3A07B0 + i * 4) = 0xFFFFFFFFu;
@@ -601,6 +623,26 @@ void song_jukebox_enable(void (*original)(void))
         if ((s == 0 || s == 2) && on_count(store) >= (int)ON_LIMIT) {
             fprintf(stderr, "[SONGS] jukebox: %u songs on already; song %u stays off\n", ON_LIMIT, idx);
             g_eax = 0x294A28u;
+            g_esp += 8;
+            return;
+        }
+    }
+    original();
+}
+
+/* In place of sub_00051140 (Shops.DisableSong(i): this = J, ret 4). */
+void song_jukebox_disable(void (*original)(void))
+{
+    uint32_t j = g_ecx, store = MEM32(j + 0x34), idx = MEM32(g_esp + 4);
+    /* The Beatbox script ticks a song by itself when EnableSong is refused (the reply is always
+     * "NO RETURN"), so its next press arrives here for a song that is already off. The original
+     * would still take a slot out of the jukebox's map of the songs on (J+0x38) and desync it
+     * from the states (log: on=35 map=34): leave a song that is off alone. */
+    if (s_active && store == s_store && idx < 0x80) {
+        int k = find_key(store, MEM32(0x3A07B0 + idx * 4));
+        uint8_t st = k >= 0 ? MEM8(MEM32(store + 0xC) + k) & 3 : 0;
+        if (st == 0 || st == 2) {
+            g_eax = 0x294A34u;
             g_esp += 8;
             return;
         }

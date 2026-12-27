@@ -9290,7 +9290,7 @@ loc_000A216C: ;
     _fa = (uint32_t)(ebp) & 0xFFFFFFFFu;
     _fas = (int32_t)(int32_t)(_fa); _fb = (_fa == 0x80000000u); /* inc result/SF/OF; CF unchanged */
 
-    g_seh_ebp = ebp; sub_000A216D(); return; /* fallthrough 0x000A216D */
+    goto loc_000A216D; /* fallthrough 0x000A216D */
 
     /* === merged sub_000A216D into sub_000A2020 === */
 
@@ -9307,12 +9307,17 @@ loc_000A216D: ;
 
 loc_000A2172: ;
     MEM32(esp + 0x10) = ecx;
-    if (_flags /* jl: less (signed <) */) goto loc_000A2123;
+    if (CMP_L(_fas, _fbs)) goto loc_000A2123; /* jl: less (signed <) */
 
 loc_000A2178: ;
     POP32(esp, edi);
-
-    g_seh_ebp = ebp; recomp_leaf_st_ecx(g_ecx); recomp_leaf_st_edi(g_edi); recomp_leaf_st_esp(g_esp); sub_000A2179(); g_ecx = recomp_leaf_ld_ecx(); g_edi = recomp_leaf_ld_edi(); g_esp = recomp_leaf_ld_esp(); { recomp_leaf_st_ecx(g_ecx); recomp_leaf_st_edi(g_edi); recomp_leaf_st_esp(g_esp); return; } /* fallthrough 0x000A2179 */
+    POP32(esp, esi);
+    POP32(esp, ebp);
+    POP32(esp, ebx);
+    _fb = (uint32_t)(0x84) & 0xFFFFFFFFu; _fbs = (int32_t)(int32_t)(_fb); /* add source, before the write */
+    esp = esp + 0x84;
+    _fa = (uint32_t)(esp) & 0xFFFFFFFFu; _fas = (int32_t)(int32_t)(_fa); /* add result */
+    esp += 8; { recomp_leaf_st_eax(g_eax); recomp_leaf_st_ecx(g_ecx); recomp_leaf_st_ebx(g_ebx); recomp_leaf_st_esi(g_esi); recomp_leaf_st_edi(g_edi); recomp_leaf_st_esp(g_esp); recomp_leaf_st_edx(g_edx); return; } /* ret 4 */
     recomp_leaf_st_eax(g_eax); recomp_leaf_st_ecx(g_ecx); recomp_leaf_st_ebx(g_ebx); recomp_leaf_st_esi(g_esi); recomp_leaf_st_edi(g_edi); recomp_leaf_st_esp(g_esp); recomp_leaf_st_edx(g_edx); /* registers back at the end */
 }
 

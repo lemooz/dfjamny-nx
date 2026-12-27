@@ -2,11 +2,11 @@
 # Build the Def Jam: Fight for NY (Xbox) recompilation as a Switch homebrew NRO and stage an
 # SD-card layout:
 #
-#   <SD>/switch/defjamx/defjamx.nro
-#   <SD>/switch/defjamx/game/        the extracted disc: default.xbe, assets/, audio/, ...
-#   <SD>/switch/defjamx/save/        created on first run
-#   <SD>/switch/defjamx/defjamx_env.txt   optional KEY=VALUE runtime switches
-#   <SD>/switch/defjamx/defjamx_log.txt   written when no nxlink host is listening
+#   <SD>/switch/defjamx_re/defjamx.nro
+#   <SD>/switch/defjamx_re/game/        the extracted disc: default.xbe, assets/, audio/, ...
+#   <SD>/switch/defjamx_re/save/        created on first run
+#   <SD>/switch/defjamx_re/defjamx_env.txt   optional KEY=VALUE runtime switches
+#   <SD>/switch/defjamx_re/defjamx_log.txt   written when no nxlink host is listening
 #
 # The game reads the unpacked disc files directly -- never the ISO.
 #
@@ -76,7 +76,7 @@ cmake -S "$REPO" -B "$BUILD" -G Ninja \
     "${LTO_ARGS[@]}" >/dev/null
 ninja -C "$BUILD" -j"$JOBS"
 
-DEST="$SD/switch/defjamx"
+DEST="$SD/switch/defjamx_re"
 mkdir -p "$DEST/game"
 cp "$BUILD/defjam_recomp.nro" "$DEST/$NRO_NAME"
 # The settings template, unless one is already there (it may hold changes).
@@ -90,5 +90,5 @@ fi
 echo
 echo "staged $DEST"
 echo "  $NRO_NAME $(stat -c %s "$DEST/$NRO_NAME") bytes, game/ $(du -sh "$DEST/game" | cut -f1)"
-echo "  copy <SD>/switch/defjamx/ to the card (or point Eden's sdmc at $SD),"
+echo "  copy <SD>/switch/defjamx_re/ to the card (or point Eden's sdmc at $SD),"
 echo "  and start it from hbmenu with title takeover (hold R on a game) for full RAM."

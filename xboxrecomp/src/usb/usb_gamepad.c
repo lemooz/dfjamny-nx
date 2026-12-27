@@ -306,7 +306,7 @@ static uint8_t synthetic_buttons(void)
 #define PAD_SCRIPT_MAX 64
 typedef struct { unsigned at, hold; uint8_t digital; uint8_t analog; uint8_t stick; } PadStep;
 static PadStep s_script_steps[USB_GAMEPADS][PAD_SCRIPT_MAX];
-static int s_script_count[USB_GAMEPADS] = { -1, -1 };
+static int s_script_count[USB_GAMEPADS] = { -1, -1, -1, -1 };
 static unsigned long s_script_t0;
 
 static int pad_parse_steps(const char *spec, PadStep *steps, int max);
@@ -314,8 +314,10 @@ static int pad_parse_steps(const char *spec, PadStep *steps, int max);
 static void pad_script_parse(int dev)
 {
     PadStep *steps = s_script_steps[dev];
-    int n = pad_parse_steps(getenv(dev ? "RECOMP_PAD2_SCRIPT" : "RECOMP_PAD_SCRIPT"),
-                            steps, PAD_SCRIPT_MAX);
+    const char *env = (dev == 0) ? "RECOMP_PAD_SCRIPT"
+                    : (dev == 1) ? "RECOMP_PAD2_SCRIPT"
+                    : NULL;
+    int n = env ? pad_parse_steps(getenv(env), steps, PAD_SCRIPT_MAX) : 0;
 
     if (n) {
         fprintf(stderr, "  PAD%d: script with %d step(s)\n", dev + 1, n);
@@ -570,8 +572,8 @@ int usb_gamepad_report(int dev, uint8_t *out, int max)
 void usb_gamepad_output(int dev, const uint8_t *data, int len)
 {
     static int trace = -1;
-    static uint16_t last_l[USB_GAMEPADS] = { 0xFFFF, 0xFFFF };
-    static uint16_t last_r[USB_GAMEPADS] = { 0xFFFF, 0xFFFF };
+    static uint16_t last_l[USB_GAMEPADS] = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
+    static uint16_t last_r[USB_GAMEPADS] = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
     XBOX_VIBRATION vib;
 
     if (len < 6 || data[0] != 0x00 || data[1] < 6)

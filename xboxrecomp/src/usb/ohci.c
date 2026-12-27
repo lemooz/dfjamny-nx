@@ -1159,21 +1159,36 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
         }
 
         /* The other pads follow their host pads, checked every ~250 ms --
-         * and only once pad 0 is addressed, so the driver enumerates one
-         * device at a time as it would after a real hot plug. */
-        if (plugged && s_ndev > 1 && ++hotplug_tick >= 250u / OHCI_TICK_MS
-                && usb_gamepad_address(0)) {
+         * unplugged immediately, and plugged in one at a time only once every
+         * already-plugged pad has a USB address, so two devices never share
+         * address 0 during enumeration. */
+        if (plugged && s_ndev > 1 && ++hotplug_tick >= 250u / OHCI_TICK_MS) {
             unsigned d;
+            int all_addressed = 1;
             hotplug_tick = 0;
             for (d = 1; d < s_ndev; d++) {
-                int want = usb_gamepad_connected((int)d);
-                if (want != s_dev_plugged[d]) {
-                    ohci_plug(hc, d, want);
-                    fprintf(stderr, "  [OHCI%d] pad %u %s port %u\n",
-                            hc->index, d + 1,
-                            want ? "plugged into" : "unplugged from",
-                            s_dev_port[d] + 1);
+                if (s_dev_plugged[d] && !usb_gamepad_connected((int)d)) {
+                    ohci_plug(hc, d, 0);
+                    fprintf(stderr, "  [OHCI%d] pad %u unplugged from port %u\n",
+                            hc->index, d + 1, s_dev_port[d] + 1);
                     fflush(stderr);
+                }
+            }
+            for (d = 0; d < s_ndev; d++) {
+                if (s_dev_plugged[d] && !usb_gamepad_address((int)d)) {
+                    all_addressed = 0;
+                    break;
+                }
+            }
+            if (all_addressed) {
+                for (d = 1; d < s_ndev; d++) {
+                    if (!s_dev_plugged[d] && usb_gamepad_connected((int)d)) {
+                        ohci_plug(hc, d, 1);
+                        fprintf(stderr, "  [OHCI%d] pad %u plugged into port %u\n",
+                                hc->index, d + 1, s_dev_port[d] + 1);
+                        fflush(stderr);
+                        break;
+                    }
                 }
             }
         }
@@ -1362,19 +1377,57 @@ void xbox_OhciInit(void)
     {
         /* Which port a pad appears on decides which player XAPI makes it,
          * and a title that reads "player 1" looks at slot 0. RECOMP_USB_PORT
-         * (pad 1) and RECOMP_USB_PORT2 (pad 2) pick them, 0-based, so the
-         * mapping can be found by measurement rather than assumed.
-         * RECOMP_USB_PADS=1 leaves the second pad out. */
-        const char *p1 = getenv("RECOMP_USB_PORT");
-        const char *p2 = getenv("RECOMP_USB_PORT2");
+         * .. RECOMP_USB_PORT4 pick them, 0-based. RECOMP_USB_PADS=1..4 sets
+         * how many virtual pads are enabled. */
+        const char *pspec[USB_GAMEPADS] = {
+            getenv("RECOMP_USB_PORT"),
+            getenv("RECOMP_USB_PORT2"),
+            getenv("RECOMP_USB_PORT3"),
+            getenv("RECOMP_USB_PORT4"),
+        };
         const char *np = getenv("RECOMP_USB_PADS");
-        s_dev_port[0] = p1 ? (unsigned)atoi(p1) : 0u;
-        if (s_dev_port[0] >= s_ndp) s_dev_port[0] = s_ndp - 1u;
-        s_dev_port[1] = p2 ? (unsigned)atoi(p2) : (s_dev_port[0] ? 0u : 1u);
-        s_ndev = (np && atoi(np) == 1) ? 1u : 2u;
-        if (s_ndp < 2 || s_dev_port[1] >= s_ndp || s_dev_port[1] == s_dev_port[0])
+        unsigned used_ports = 0;
+        unsigned max_pads = s_ndp < USB_GAMEPADS ? s_ndp : USB_GAMEPADS;
+        unsigned want_pads = max_pads;
+        unsigned i, j;
+
+        if (np) {
+            int n = atoi(np);
+            if (n >= 1 && (unsigned)n <= max_pads)
+                want_pads = (unsigned)n;
+        }
+        s_ndev = 0;
+        for (i = 0; i < want_pads; i++) {
+            unsigned port = 0;
+            int valid = 0;
+            if (pspec[i]) {
+                int p = atoi(pspec[i]);
+                if (p >= 0 && (unsigned)p < s_ndp && !(used_ports & (1u << p))) {
+                    port = (unsigned)p;
+                    valid = 1;
+                }
+            }
+            if (!valid) {
+                for (j = 0; j < s_ndp; j++) {
+                    if (!(used_ports & (1u << j))) {
+                        port = j;
+                        valid = 1;
+                        break;
+                    }
+                }
+            }
+            if (!valid)
+                break;
+            s_dev_port[i] = port;
+            used_ports |= (1u << port);
+            s_ctrl[i].len = -1;
+            s_ndev++;
+        }
+        if (s_ndev == 0) {
+            s_dev_port[0] = 0;
+            s_ctrl[0].len = -1;
             s_ndev = 1;
-        s_ctrl[0].len = s_ctrl[1].len = -1;
+        }
     }
     ohci_reset(&s_hc[0], XBOX_OHCI0_BASE, 0);
     ohci_reset(&s_hc[1], XBOX_OHCI1_BASE, 1);

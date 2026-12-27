@@ -13,15 +13,15 @@
 #include "apu_xaudio2.h"
 
 /* Hearing safety, for every output path: master volume, then a soft limiter
- * whose output never exceeds -6 dBFS (16384). c * tanh(x / c) is linear for
+ * whose output never exceeds -0.8 dBFS (30000). c * tanh(x / c) is linear for
  * quiet signals and bends smoothly towards the ceiling for loud ones, so a
  * spike (a mixdown summing many bins, a decoder glitch) is capped without the
  * harsh edge of hard clipping. */
-static float g_xa2_volume = 0.5f;
+static float g_xa2_volume = 0.85f;
 
 void apu_output_safety(const int16_t *in, int16_t *out, int n)
 {
-    const float ceiling = 16384.0f;
+    const float ceiling = 30000.0f;
     int i;
     for (i = 0; i < n; i++)
         out[i] = (int16_t)(ceiling * tanhf((float)in[i] * g_xa2_volume / ceiling));

@@ -46,9 +46,41 @@ static const struct {
  * Notify status helper
  * ============================================================ */
 
+extern MCPXAPUState *g_state;
+
+typedef struct {
+    float    peak;
+    uint32_t frames;
+    uint32_t paused_frames;
+    uint32_t cbo;
+    uint32_t ebo;
+    uint32_t fmt;
+    uint16_t vol0;
+    uint16_t vol1;
+    uint8_t  ea_cur;
+    uint8_t  is_stream;
+    uint8_t  is_ring;
+    uint8_t  ssl_idx;
+    uint8_t  ssl_c0;
+    uint8_t  ssl_c1;
+} ApuVoiceDiag;
+
+static ApuVoiceDiag s_vdiag[MCPX_HW_MAX_VOICES];
+static uint64_t     s_vdiag_seen_mask[4];
+static uint32_t     s_vdiag_voff;
+static uint32_t     s_vdiag_notif;
+static uint32_t     s_vdiag_vlock;
+static uint32_t     s_vdiag_trap;
+
+static inline void vdiag_mark_seen(uint16_t v)
+{
+    s_vdiag_seen_mask[v >> 6] |= (1ULL << (v & 63));
+}
+
 static void set_notify_status(MCPXAPUState *d, uint32_t v, int notifier,
                               int status)
 {
+    s_vdiag_notif++;
     hwaddr notify_offset = d->regs[NV_PAPU_FENADDR];
     notify_offset += 16 * (MCPX_HW_NOTIFIER_BASE_OFFSET +
                            v * MCPX_HW_NOTIFIER_COUNT + notifier);
@@ -133,6 +165,7 @@ static void voice_set_mask(MCPXAPUState *d, uint16_t voice_handle,
 
 static void voice_off(MCPXAPUState *d, uint16_t v)
 {
+    s_vdiag_voff++;
     voice_set_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
                    NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE, 0);
 
@@ -157,6 +190,7 @@ static void voice_off(MCPXAPUState *d, uint16_t v)
 static void voice_lock(MCPXAPUState *d, uint16_t v, bool lock)
 {
     assert(v < MCPX_HW_MAX_VOICES);
+    s_vdiag_vlock++;
     uint64_t mask = 1ULL << (v % 64);
 #ifdef _MSC_VER
     if (lock)
@@ -504,6 +538,7 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
 
     case SE2FE_IDLE_VOICE:
         if (d->regs[NV_PAPU_FETFORCE1] & NV_PAPU_FETFORCE1_SE2FE_IDLE_VOICE) {
+            s_vdiag_trap++;
             d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FEMETHMODE;
             d->regs[NV_PAPU_FECTL] |= NV_PAPU_FECTL_FEMETHMODE_TRAPPED;
             d->regs[NV_PAPU_FECTL] &= ~NV_PAPU_FECTL_FETRAPREASON;
@@ -1165,7 +1200,23 @@ static void voice_process(MCPXAPUState *d,
     dbg->stereo = stereo;
     dbg->paused = paused;
 
-    if (paused) return;
+    if (paused) {
+        uint32_t _fmt = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT, 0xFFFFFFFF);
+        uint32_t _cbo = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
+                                       NV_PAVS_VOICE_PAR_OFFSET_CBO);
+        uint32_t _ebo = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_NEXT,
+                                       NV_PAVS_VOICE_PAR_NEXT_EBO);
+        bool _is_stream = (_fmt & NV_PAVS_VOICE_CFG_FMT_DATA_TYPE) != 0;
+        bool _is_loop = (_fmt & NV_PAVS_VOICE_CFG_FMT_LOOP) != 0;
+        vdiag_mark_seen(v);
+        s_vdiag[v].paused_frames++;
+        s_vdiag[v].fmt = _fmt;
+        s_vdiag[v].cbo = _cbo;
+        s_vdiag[v].ebo = _ebo;
+        s_vdiag[v].is_stream = _is_stream ? 1 : 0;
+        s_vdiag[v].is_ring = (!_is_stream && _is_loop && (_ebo + 1u) >= RING_TRACK_MIN) ? 1 : 0;
+        return;
+    }
 
     /* Step filter envelope */
     float ef_value = voice_step_envelope(
@@ -1233,11 +1284,13 @@ static void voice_process(MCPXAPUState *d,
                                 NV_PAVS_VOICE_PAR_STATE_ACTIVE_VOICE);
     if (!active) return;
 
+    float vdiag_pk = 0.0f;
     {   /* RECOMP_APU_TRACE: what the unpaused voices hold */
         extern void apu_vp_trace_voice(MCPXAPUState *d, uint16_t v, float peak, float ea);
         float pk = 0.0f;
         for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
             pk = fmaxf(pk, fmaxf(fabsf(samples[i][0]), fabsf(samples[i][1])));
+        vdiag_pk = pk;
         apu_vp_trace_voice(d, v, pk, ea_value);
     }
 
@@ -1276,6 +1329,32 @@ static void voice_process(MCPXAPUState *d,
     for (int i = 0; i < 8; i++) {
         dbg->bin[i] = (uint8_t)bin[i];
         dbg->vol[i] = vol[i];
+    }
+
+    {
+        uint32_t _fmt = voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT, 0xFFFFFFFF);
+        uint32_t _cbo = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_OFFSET,
+                                       NV_PAVS_VOICE_PAR_OFFSET_CBO);
+        uint32_t _ebo = voice_get_mask(d, v, NV_PAVS_VOICE_PAR_NEXT,
+                                       NV_PAVS_VOICE_PAR_NEXT_EBO);
+        uint8_t _ea_cur = (uint8_t)voice_get_mask(d, v, NV_PAVS_VOICE_PAR_STATE,
+                                                  NV_PAVS_VOICE_PAR_STATE_EACUR);
+        bool _is_stream = (_fmt & NV_PAVS_VOICE_CFG_FMT_DATA_TYPE) != 0;
+        bool _is_loop = (_fmt & NV_PAVS_VOICE_CFG_FMT_LOOP) != 0;
+        vdiag_mark_seen(v);
+        s_vdiag[v].frames++;
+        if (vdiag_pk > s_vdiag[v].peak) s_vdiag[v].peak = vdiag_pk;
+        s_vdiag[v].cbo = _cbo;
+        s_vdiag[v].ebo = _ebo;
+        s_vdiag[v].fmt = _fmt;
+        s_vdiag[v].vol0 = vol[0];
+        s_vdiag[v].vol1 = vol[1];
+        s_vdiag[v].ea_cur = _ea_cur;
+        s_vdiag[v].is_stream = _is_stream ? 1 : 0;
+        s_vdiag[v].is_ring = (!_is_stream && _is_loop && (_ebo + 1u) >= RING_TRACK_MIN) ? 1 : 0;
+        s_vdiag[v].ssl_idx = (uint8_t)d->vp.ssl[v].ssl_index;
+        s_vdiag[v].ssl_c0 = (uint8_t)d->vp.ssl[v].count[0];
+        s_vdiag[v].ssl_c1 = (uint8_t)d->vp.ssl[v].count[1];
     }
 
     if (voice_should_mute(v)) return;
@@ -1414,6 +1493,53 @@ void apu_vp_get_stats(int *voices, float *mix_peak)
     *mix_peak = g_vp_mix_peak;
     g_vp_voices_max = 0;
     g_vp_mix_peak = 0.0f;
+}
+
+int mcpx_apu_voice_diag(char *buf, int cap)
+{
+    if (!buf || cap <= 0) return 0;
+    uint32_t ists = 0, ien = 0, fectl = 0, sectl = 0;
+    if (g_state) {
+        ists = qatomic_read(&g_state->regs[NV_PAPU_ISTS]);
+        ien = qatomic_read(&g_state->regs[NV_PAPU_IEN]);
+        fectl = qatomic_read(&g_state->regs[NV_PAPU_FECTL]);
+        sectl = qatomic_read(&g_state->regs[NV_PAPU_SECTL]);
+    }
+    int tot = 0, n_stream = 0, n_ring = 0, n_paused = 0;
+    for (int v = 0; v < MCPX_HW_MAX_VOICES; v++) {
+        if (!(s_vdiag_seen_mask[v >> 6] & (1ULL << (v & 63)))) continue;
+        tot++;
+        if (s_vdiag[v].is_stream) n_stream++;
+        if (s_vdiag[v].is_ring) n_ring++;
+        if (s_vdiag[v].paused_frames > 0) n_paused++;
+    }
+    int pos = snprintf(buf, (size_t)cap,
+                       "ISTS=%02X IEN=%02X FECTL=%04X SECTL=%X voff=%u notif=%u vlock=%u trap=%u tot=%d S=%d R=%d P=%d",
+                       ists, ien, fectl, sectl,
+                       s_vdiag_voff, s_vdiag_notif, s_vdiag_vlock, s_vdiag_trap,
+                       tot, n_stream, n_ring, n_paused);
+    int shown = 0;
+    for (int v = 0; v < MCPX_HW_MAX_VOICES && shown < 8 && pos > 0 && pos < cap - 1; v++) {
+        if (!(s_vdiag_seen_mask[v >> 6] & (1ULL << (v & 63)))) continue;
+        const ApuVoiceDiag *vd = &s_vdiag[v];
+        if (!vd->is_stream && !vd->is_ring) continue;
+        char kind = vd->is_stream ? 'S' : 'R';
+        int n = snprintf(buf + pos, (size_t)(cap - pos),
+                         " v%03X(%c pk=%.3f fr=%u p=%u cbo=%X/%X vol=%03X/%03X ea=%u ssl=%u:%u/%u)",
+                         v, kind, vd->peak, vd->frames, vd->paused_frames,
+                         vd->cbo, vd->ebo, vd->vol0, vd->vol1,
+                         vd->ea_cur, vd->ssl_idx, vd->ssl_c0, vd->ssl_c1);
+        if (n < 0 || pos + n >= cap) break;
+        pos += n;
+        shown++;
+    }
+    memset(s_vdiag, 0, sizeof(s_vdiag));
+    memset(s_vdiag_seen_mask, 0, sizeof(s_vdiag_seen_mask));
+    s_vdiag_voff = 0;
+    s_vdiag_notif = 0;
+    s_vdiag_vlock = 0;
+    s_vdiag_trap = 0;
+    return pos;
 }
 
 void mcpx_apu_vp_frame(MCPXAPUState *d,
