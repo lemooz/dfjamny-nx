@@ -4652,6 +4652,17 @@ static void dk_draw_raw(const Nv2aRawBatch *b)
     rs.cullMode = r[R_CULL_EN] ? ((r[R_CULL_FACE] == 0x0404) ? DkFace_Front :
                                   (r[R_CULL_FACE] == 0x0408) ? DkFace_FrontAndBack : DkFace_Back) : DkFace_None;
     rs.frontFace = (r[R_FRONT_FACE] == 0x0900) ? DkFrontFace_CW : DkFrontFace_CCW;
+    /* NV097 POLYGON_OFFSET_FILL_ENABLE (0x338), SCALE_FACTOR (0x384), BIAS (0x388).
+     * Measured in-game: fill enabled with bias=-100.0f, scale=0 (decals/shadows).
+     * Same mapping as xemu: glPolygonOffset(scale, bias). */
+    int po_on = (r[0x0338 / 4] != 0);
+    rs.depthBiasEnableMask = po_on ? DkPolygonFlag_Fill : 0;
+    if (po_on) {
+        float po_scale, po_bias;
+        memcpy(&po_scale, &r[0x0384 / 4], 4);
+        memcpy(&po_bias,  &r[0x0388 / 4], 4);
+        dkCmdBufSetDepthBias(cb, po_bias, 0.0f, po_scale);
+    }
     if (!s_st_valid || memcmp(&rs, &s_st_rs, sizeof rs) != 0) {
         dkCmdBufBindRasterizerState(cb, &rs);
         s_st_rs = rs;
