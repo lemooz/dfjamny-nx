@@ -73,6 +73,44 @@ sdmc:/
 
 ---
 
+## 🇧🇷 Tradução Português (Brasil) — Passo a Passo
+
+O port (`v1.0.7+`) tem suporte completo à tradução **PT-BR** (`JJalesTeam-Portuguese_Translation`), incluindo textos, menus, **796 legendas de voz** (`speech_subtitles.txt`), **193 texturas HD/widescreen traduzidas** e o próprio **Mod Menu em PT-BR**, permitindo alternar entre **PT-BR** e **English** direto pelo menu do port.
+
+> Por questões de direitos autorais, este repositório **não** distribui arquivos originais do jogo. A tradução é aplicada localmente sobre uma cópia do seu próprio dump usando patches `.djd` (sem modificar sua pasta `game/` original).
+
+### 1. Requisitos no PC
+- **Python 3** instalado ([python.org](https://www.python.org/downloads/)).
+- Seu dump já extraído do jogo de Xbox Original (pasta `game/` contendo `default.xbe`, `assets/`, `fonts/`, `screens/`).
+- O pacote de tradução **`JJalesTeam-Portuguese_Translation`** (contendo a pasta `pt-br-sanvg/` com `language.ini`, `patches/`, `textures/`, `wide/` e `speech_subtitles.txt`).
+- O script [`tools/install_langpack_ptbr.py`](tools/install_langpack_ptbr.py) deste repositório.
+
+### 2. Gerar a pasta do mod no PC
+No terminal (PowerShell ou CMD), execute ajustando os caminhos:
+
+```bash
+python tools/install_langpack_ptbr.py \
+  --game-dir "CAMINHO/PARA/game" \
+  --pack-dir "CAMINHO/PARA/JJalesTeam-Portuguese_Translation/pt-br-sanvg" \
+  --out-mod-dir "CAMINHO/SAIDA/pt-br-sanvg"
+```
+
+O script aplica automaticamente os **57 patches `.djd`**, valida o **SHA-256** de cada arquivo e monta a pasta `pt-br-sanvg/` pronta para o Switch.
+
+### 3. Copiar para o cartão SD do Switch
+1. Atualize o port para a **v1.0.7+** (pelo próprio jogo em **L3 + R3 → SISTEMA → Buscar Atualizações**, ou baixando o `defjamx.nro` em **[Releases](https://github.com/lemooz/dfjamny-nx/releases)**).
+2. Copie a pasta `pt-br-sanvg` gerada para:
+   ```text
+   sdmc:/switch/defjamx_re/mods/pt-br-sanvg/
+   ```
+3. *(Opcional)* Se o seu `sdmc:/switch/defjamx_re/defjamx_env.txt` tiver `DEFJAM_LANG=en`, remova ou comente (`#DEFJAM_LANG=en`) para o menu controlar o idioma.
+
+### 4. Escolher o idioma no Switch
+- Abra o jogo: com `mods/pt-br-sanvg/game/default.xbe` presente, o port inicia em **PT-BR** automaticamente.
+- Para alternar entre **PT-BR** e **English** a qualquer momento: pressione **L3 + R3** → aba **SISTEMA** → **Idioma do Jogo** (`PT-BR` / `English`) e reinicie pelo próprio menu.
+
+---
+
 ## 🎮 Controls & Shortcuts
 
 The default face-button layout follows **Nintendo labels** (`A→A`, `B→B`, `X→X`, `Y→Y`). You can switch live to the **Xbox positional layout** (`B→A`, `A→B`, `Y→X`, `X→Y`) inside the Mod Menu (`Sistema → Disposición Botones`).
