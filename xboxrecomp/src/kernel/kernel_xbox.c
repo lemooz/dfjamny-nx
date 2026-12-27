@@ -147,9 +147,11 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
 
     switch (ValueIndex) {
     case XC_LANGUAGE:
-        /* English = 1 */
+        /* English = 1, French = 4 (PT-BR language pack replaces the French slot) */
         if (ValueLength >= sizeof(ULONG)) {
-            *(PULONG)Value = 1;
+            const char *la = getenv("DEFJAM_LANG_ACTIVE");
+            ULONG lang_id = (la && (strcmp(la, "pt-br") == 0 || strcmp(la, "pt") == 0)) ? 4u : 1u;
+            *(PULONG)Value = lang_id;
             if (Type) *Type = 4; /* REG_DWORD */
             if (ResultLength) *ResultLength = sizeof(ULONG);
         }

@@ -1297,43 +1297,65 @@ static void core_four_init(void)
 static void lang_auto_init(void)
 {
     const char *ov = getenv("DEFJAM_LANG");
-    int want_es = -1;
+    int want_lang = -1; /* 0 = en, 1 = es, 2 = pt-br */
     SetLanguage sl = SetLanguage_ENUS;
     u64 lcode = 0;
 
     if (ov && ov[0]) {
-        if (strcasecmp(ov, "es") == 0 || strcasecmp(ov, "es-419") == 0 ||
-            strcasecmp(ov, "spanish") == 0)
-            want_es = 1;
+        if (strcasecmp(ov, "pt-br") == 0 || strcasecmp(ov, "ptbr") == 0 ||
+            strcasecmp(ov, "pt") == 0 || strcasecmp(ov, "portuguese") == 0)
+            want_lang = 2;
+        else if (strcasecmp(ov, "es") == 0 || strcasecmp(ov, "es-419") == 0 ||
+                 strcasecmp(ov, "spanish") == 0)
+            want_lang = 1;
         else if (strcasecmp(ov, "en") == 0 || strcasecmp(ov, "english") == 0 ||
                  strcmp(ov, "0") == 0)
-            want_es = 0;
+            want_lang = 0;
     }
 
-    if (want_es < 0) {
+    if (want_lang < 0) {
         Result rc = setInitialize();
         if (R_SUCCEEDED(rc)) {
             if (R_SUCCEEDED(setGetSystemLanguage(&lcode)))
                 setMakeLanguage(lcode, &sl);
             setExit();
-            want_es = (sl == SetLanguage_ES || sl == SetLanguage_ES419) ? 1 : 0;
+            if (sl == SetLanguage_PT || sl == SetLanguage_PTBR)
+                want_lang = 2;
+            else if (sl == SetLanguage_ES || sl == SetLanguage_ES419)
+                want_lang = 1;
+            else
+                want_lang = 0;
         } else {
-            want_es = 0;
+            want_lang = 0;
         }
     }
 
+    const char *pt_mod = DEFJAM_SWITCH_DIR "/mods/pt-br-sanvg";
+    const char *pt_dir = DEFJAM_SWITCH_DIR "/mods/pt-br-sanvg/game";
+    const char *pt_xbe = DEFJAM_SWITCH_DIR "/mods/pt-br-sanvg/game/default.xbe";
+    const char *es_mod = DEFJAM_SWITCH_DIR "/mods/es-zarf";
     const char *es_dir = DEFJAM_SWITCH_DIR "/mods/es-zarf/game";
     const char *es_xbe = DEFJAM_SWITCH_DIR "/mods/es-zarf/game/default.xbe";
-    if (want_es && access(es_xbe, F_OK) == 0) {
+
+    if (want_lang == 2 && access(pt_xbe, F_OK) == 0) {
+        setenv("DEFJAM_LANG_ACTIVE", "pt-br", 1);
+        setenv("DEFJAM_LANG_DIR", pt_dir, 1);
+        setenv("DEFJAM_LANG_MOD_DIR", pt_mod, 1);
+        setenv("DEFJAM_ALL_SUBTITLES", "1", 1);
+        printf("[lang] Portuguese (BR) active (lang=%d, override=%s) -> %s\n",
+               (int)sl, (ov && ov[0]) ? ov : "auto", pt_dir);
+    } else if (want_lang == 1 && access(es_xbe, F_OK) == 0) {
         setenv("DEFJAM_LANG_ACTIVE", "es", 1);
         setenv("DEFJAM_LANG_DIR", es_dir, 1);
+        setenv("DEFJAM_LANG_MOD_DIR", es_mod, 1);
         printf("[lang] Spanish active (lang=%d, override=%s) -> %s\n",
                (int)sl, (ov && ov[0]) ? ov : "auto", es_dir);
     } else {
         setenv("DEFJAM_LANG_ACTIVE", "en", 1);
         unsetenv("DEFJAM_LANG_DIR");
-        printf("[lang] English active (lang=%d, override=%s, want_es=%d)\n",
-               (int)sl, (ov && ov[0]) ? ov : "auto", want_es);
+        unsetenv("DEFJAM_LANG_MOD_DIR");
+        printf("[lang] English active (lang=%d, override=%s, want=%d)\n",
+               (int)sl, (ov && ov[0]) ? ov : "auto", want_lang);
     }
 }
 

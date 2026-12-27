@@ -604,6 +604,8 @@ void nv2a_hdtex_init(const char *default_root)
     if (!packs || !*packs) packs = getenv("DEFJAM_TEXTURE_PACKS");
     const char *lang_active = getenv("DEFJAM_LANG_ACTIVE");
     int lang_es = (lang_active && strcasecmp(lang_active, "es") == 0);
+    int lang_ptbr = (lang_active && (strcasecmp(lang_active, "pt-br") == 0 ||
+                                     strcasecmp(lang_active, "pt") == 0));
 
     if (packs && *packs) {
         char buf[1024];
@@ -614,7 +616,8 @@ void nv2a_hdtex_init(const char *default_root)
             while (*tok == ' ' || *tok == '\t') tok++;
             trim(tok);
             if (*tok && safe_rel_path(tok)) {
-                if (strcasecmp(tok, "es-zarf") == 0 && !lang_es) {
+                if ((strcasecmp(tok, "es-zarf") == 0 && !lang_es) ||
+                    (strcasecmp(tok, "pt-br-sanvg") == 0 && !lang_ptbr)) {
                     fprintf(stderr, "[hdtex] skipping language pack %s (lang=%s)\n",
                             tok, lang_active ? lang_active : "en");
                 } else {
@@ -628,7 +631,7 @@ void nv2a_hdtex_init(const char *default_root)
     } else {
         /* Auto-discover all packs with manifest.ini under root.
          * Load known base packs in deterministic order first, then any extra
-         * packs, and finally es-zarf if Spanish is active. */
+         * packs, and finally active language pack (es-zarf or pt-br-sanvg). */
         static const char *const k_base_order[] = {
             "hd-textures-high-v1-1-0",
             "hd-fighters-v1-1-0",
@@ -642,6 +645,7 @@ void nv2a_hdtex_init(const char *default_root)
             load_manifest(dir);
         }
         int found_es = 0;
+        int found_ptbr = 0;
         DIR *d = opendir(root);
         if (d) {
             struct dirent *de;
@@ -650,6 +654,10 @@ void nv2a_hdtex_init(const char *default_root)
                     continue;
                 if (strcasecmp(de->d_name, "es-zarf") == 0) {
                     found_es = 1;
+                    continue; /* Load language pack last if active */
+                }
+                if (strcasecmp(de->d_name, "pt-br-sanvg") == 0) {
+                    found_ptbr = 1;
                     continue; /* Load language pack last if active */
                 }
                 int is_base = 0;
@@ -670,6 +678,11 @@ void nv2a_hdtex_init(const char *default_root)
         if (found_es && lang_es) {
             char dir[512];
             snprintf(dir, sizeof dir, "%s/es-zarf", root);
+            load_manifest(dir);
+        }
+        if (found_ptbr && lang_ptbr) {
+            char dir[512];
+            snprintf(dir, sizeof dir, "%s/pt-br-sanvg", root);
             load_manifest(dir);
         }
     }
@@ -1183,8 +1196,9 @@ static void preload_start(void)
     if (at != AppletType_Application && at != AppletType_SystemApplication)
         return; /* Skip RAM preload in applet mode */
     s_preload_arc_count = 0;
-    /* Priority: es-zarf (14 MB) -> menu-ui-hd-wide (334 MB) -> hd-fighter-portraits (301 MB) -> hd-fighters (240 MB) */
+    /* Priority: pt-br-sanvg / es-zarf -> menu-ui-hd-wide -> hd-fighter-portraits -> hd-fighters */
     static const char *const k_targets[] = {
+        "pt-br-sanvg",
         "es-zarf",
         "menu-ui-hd-wide",
         "hd-fighter-portraits",

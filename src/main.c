@@ -567,8 +567,11 @@ static int game_main(void)
             snprintf(data_root, sizeof(data_root), "%s", DEFJAM_DEFAULT_SAVE_DIR);
 
         pc_songs_init(game_dir, data_root);
+        const char *lang_mod_dir = getenv("DEFJAM_LANG_MOD_DIR");
+        if (lang_mod_dir && lang_mod_dir[0])
+            pc_speech_subs_load(lang_mod_dir);
         const char *lang_dir = getenv("DEFJAM_LANG_DIR");
-        if (lang_dir && lang_dir[0])
+        if (!pc_speech_subs_enabled() && lang_dir && lang_dir[0])
             pc_speech_subs_load(lang_dir);
         if (!pc_speech_subs_enabled())
             pc_speech_subs_load(data_root);

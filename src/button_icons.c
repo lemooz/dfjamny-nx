@@ -703,37 +703,44 @@ static void load_misc_viv(const char *path)
         free(xsh);
     }
 
-    /* 2. In-game Tutorial HUD: L/R (Switch icons) + A/B/X/Y (PAL8) */
-    xsh = big_file_read_entry(fp, "hudTutor.xsh", &xsz);
-    if (xsh) {
-        DecodedShape l_btn, r_btn, a, b, x, y;
-        uint8_t sw_l[32 * 32 * 4], sw_r[32 * 32 * 4];
-        make_switch_shoulder_icon(sw_l, 0, 0, 0);
-        make_switch_shoulder_icon(sw_r, 1, 0, 0);
-        if (extract_shpx_shape_by_index(xsh, xsz, 0, &l_btn))
-            add_entry(l_btn.hash, l_btn.color, BTN_KIND_ALWAYS, sw_l);
-        if (extract_shpx_shape_by_index(xsh, xsz, 1, &r_btn))
-            add_entry(r_btn.hash, r_btn.color, BTN_KIND_ALWAYS, sw_r);
-        extract_shpx_shape_by_index(xsh, xsz, 2, &a);
-        extract_shpx_shape_by_index(xsh, xsz, 3, &b);
-        extract_shpx_shape_by_index(xsh, xsz, 4, &x);
-        extract_shpx_shape_by_index(xsh, xsz, 5, &y);
-        register_swap_pair(&a, &b, BTN_KIND_SWAP_AB);
-        register_swap_pair(&x, &y, BTN_KIND_SWAP_XY);
-        free(xsh);
+    /* 2. In-game Tutorial HUD: L/R (Switch icons) + A/B/X/Y (PAL8)
+     * Load both English (hudTutor.xsh) and French/PT-BR (hudTutrF.xsh). */
+    static const char *const kTutorNames[2] = { "hudTutor.xsh", "hudTutrF.xsh" };
+    for (int ti = 0; ti < 2; ti++) {
+        xsh = big_file_read_entry(fp, kTutorNames[ti], &xsz);
+        if (xsh) {
+            DecodedShape l_btn, r_btn, a, b, x, y;
+            uint8_t sw_l[32 * 32 * 4], sw_r[32 * 32 * 4];
+            make_switch_shoulder_icon(sw_l, 0, 0, 0);
+            make_switch_shoulder_icon(sw_r, 1, 0, 0);
+            if (extract_shpx_shape_by_index(xsh, xsz, 0, &l_btn))
+                add_entry(l_btn.hash, l_btn.color, BTN_KIND_ALWAYS, sw_l);
+            if (extract_shpx_shape_by_index(xsh, xsz, 1, &r_btn))
+                add_entry(r_btn.hash, r_btn.color, BTN_KIND_ALWAYS, sw_r);
+            extract_shpx_shape_by_index(xsh, xsz, 2, &a);
+            extract_shpx_shape_by_index(xsh, xsz, 3, &b);
+            extract_shpx_shape_by_index(xsh, xsz, 4, &x);
+            extract_shpx_shape_by_index(xsh, xsz, 5, &y);
+            register_swap_pair(&a, &b, BTN_KIND_SWAP_AB);
+            register_swap_pair(&x, &y, BTN_KIND_SWAP_XY);
+            free(xsh);
+        }
     }
 
-    /* 3. In-game Popups A/B/X/Y (PAL8) */
-    xsh = big_file_read_entry(fp, "popups.xsh", &xsz);
-    if (xsh) {
-        DecodedShape a, b, x, y;
-        extract_shpx_shape_by_index(xsh, xsz, 7, &a);
-        extract_shpx_shape_by_index(xsh, xsz, 4, &b);
-        extract_shpx_shape_by_index(xsh, xsz, 5, &x);
-        extract_shpx_shape_by_index(xsh, xsz, 6, &y);
-        register_swap_pair(&a, &b, BTN_KIND_SWAP_AB);
-        register_swap_pair(&x, &y, BTN_KIND_SWAP_XY);
-        free(xsh);
+    /* 3. In-game Popups A/B/X/Y (PAL8): English (popups.xsh) + French/PT-BR (popupsF.xsh) */
+    static const char *const kPopupNames[2] = { "popups.xsh", "popupsF.xsh" };
+    for (int pi = 0; pi < 2; pi++) {
+        xsh = big_file_read_entry(fp, kPopupNames[pi], &xsz);
+        if (xsh) {
+            DecodedShape a, b, x, y;
+            extract_shpx_shape_by_index(xsh, xsz, 7, &a);
+            extract_shpx_shape_by_index(xsh, xsz, 4, &b);
+            extract_shpx_shape_by_index(xsh, xsz, 5, &x);
+            extract_shpx_shape_by_index(xsh, xsz, 6, &y);
+            register_swap_pair(&a, &b, BTN_KIND_SWAP_AB);
+            register_swap_pair(&x, &y, BTN_KIND_SWAP_XY);
+            free(xsh);
+        }
     }
 
     fclose(fp);
@@ -748,10 +755,12 @@ void defjam_button_icons_init(const char *game_root)
     s_entry_count = 0;
 
     char path[512];
+    const char *lang_dir = getenv("DEFJAM_LANG_DIR");
     snprintf(path, sizeof(path), "%s/screens/screens.viv", game_root);
     load_screens_viv(path);
 
-    snprintf(path, sizeof(path), "%s/assets/misc.viv", game_root);
+    snprintf(path, sizeof(path), "%s/assets/misc.viv",
+             (lang_dir && lang_dir[0]) ? lang_dir : game_root);
     load_misc_viv(path);
 
     fprintf(stderr, "[buttons] loaded %d visual button icon overrides (swap A/B, X/Y + Switch L/R)\n",

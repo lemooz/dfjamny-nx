@@ -22,6 +22,7 @@
 #include <string.h>
 #include <strings.h>
 #include <errno.h>
+#include <unistd.h>
 
 #include "unlock_ram.h"
 #include "widescreen.h"
@@ -102,6 +103,8 @@ static int s_skip_intro_cfg = 0;
 static int s_rt_h_handheld_cfg = 480;
 static int s_rt_h_docked_cfg = 1080;
 static int s_boot_rt_h_cfg = 480;
+static int s_lang_cfg = 0;       /* 0 = English, 1 = PT-BR */
+static int s_boot_lang_cfg = 0;
 
 static int is_docked_mode(void)
 {
@@ -124,6 +127,7 @@ static int needs_restart(void)
     return (s_unlock_cfg != s_boot_unlock_cfg) ||
            (s_ws_cfg != s_boot_ws_cfg) ||
            (cur_rt != s_boot_rt_h_cfg) ||
+           (s_lang_cfg != s_boot_lang_cfg) ||
            defjam_updater_is_ready();
 }
 
@@ -382,45 +386,22 @@ static const int kRtHeightHandheldSteps[] = { 480, 540, 720 };
 static const int kRtHeightDockedSteps[] = { 540, 720, 1080 };
 static const int kGpuSteps[] = { 307, 384, 460 };
 
+static int mod_menu_is_pt(void)
+{
+    return s_lang_cfg == 1;
+}
+
 static int mod_menu_is_es(void)
 {
-    static int s_cached = -1;
-    if (s_cached >= 0)
-        return s_cached;
-
-    const char *ov = getenv("DEFJAM_LANG");
-    if (ov && ov[0]) {
-        if (strcasecmp(ov, "es") == 0 || strcasecmp(ov, "es-419") == 0 ||
-            strcasecmp(ov, "spanish") == 0)
-            s_cached = 1;
-        else
-            s_cached = 0;
-        return s_cached;
-    }
-
-#ifdef __SWITCH__
-    {
-        SetLanguage sl = SetLanguage_ENUS;
-        u64 lcode = 0;
-        Result rc = setInitialize();
-        if (R_SUCCEEDED(rc)) {
-            if (R_SUCCEEDED(setGetSystemLanguage(&lcode)))
-                setMakeLanguage(lcode, &sl);
-            setExit();
-            s_cached = (sl == SetLanguage_ES || sl == SetLanguage_ES419) ? 1 : 0;
-            return s_cached;
-        }
-    }
-#endif
-
+    if (s_lang_cfg == 1)
+        return 0;
     const char *active = getenv("DEFJAM_LANG_ACTIVE");
-    s_cached = (active && strcasecmp(active, "es") == 0) ? 1 : 0;
-    return s_cached;
+    return (active && strcasecmp(active, "es") == 0) ? 1 : 0;
 }
 
 static const char *kTabNamesEs[3] = { "CHEATS", "VIDEO", "SISTEMA" };
 static const char *kTabNamesEn[3] = { "CHEATS", "VIDEO", "SYSTEM" };
-static const int kTabCounts[3] = { 4, 10, 5 };
+static const int kTabCounts[3] = { 4, 10, 6 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -451,6 +432,7 @@ void defjam_mod_menu_load_config(void)
     s_rt_h_docked_cfg = 1080;
     setenv("DEFJAM_SMAA", "1", 0);
 
+    int lang_from_cfg = 0;
     FILE *f = fopen(CFG_PATH, "r");
     if (!f) {
         const char *ws = getenv("RECOMP_WIDESCREEN");
@@ -460,6 +442,10 @@ void defjam_mod_menu_load_config(void)
         if (ua && *ua) s_unlock_cfg = (strcmp(ua, "0") != 0) ? 1 : 0;
         const char *si = getenv("DEFJAM_SKIP_INTRO");
         if (si && *si) s_skip_intro_cfg = (strcmp(si, "0") != 0) ? 1 : 0;
+        if (access("sdmc:/switch/defjamx_re/mods/pt-br-sanvg/game/default.xbe", F_OK) == 0) {
+            s_lang_cfg = 1;
+            setenv("DEFJAM_LANG", "pt-br", 1);
+        }
         s_boot_rt_h_cfg = is_docked_mode() ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
         {
             char rtbuf[16];
@@ -468,6 +454,7 @@ void defjam_mod_menu_load_config(void)
         }
         s_boot_unlock_cfg = s_unlock_cfg;
         s_boot_ws_cfg = s_ws_cfg;
+        s_boot_lang_cfg = s_lang_cfg;
         return;
     }
     char line[128];
@@ -524,9 +511,24 @@ void defjam_mod_menu_load_config(void)
             setenv("DEFJAM_UNLOCK_ALL", s_unlock_cfg ? "1" : "0", 1);
         } else if (strcmp(line, "fps_overlay") == 0) {
             setenv("RECOMP_FPS_OVERLAY", val, 1);
+        } else if (strcmp(line, "lang") == 0) {
+            lang_from_cfg = 1;
+            if (strcasecmp(val, "pt-br") == 0 || strcasecmp(val, "pt") == 0) {
+                s_lang_cfg = 1;
+                setenv("DEFJAM_LANG", "pt-br", 1);
+            } else {
+                s_lang_cfg = 0;
+                setenv("DEFJAM_LANG", "en", 1);
+            }
         }
     }
     fclose(f);
+    if (!lang_from_cfg &&
+        access("sdmc:/switch/defjamx_re/mods/pt-br-sanvg/game/default.xbe", F_OK) == 0) {
+        s_lang_cfg = 1;
+        setenv("DEFJAM_LANG", "pt-br", 1);
+    }
+    s_boot_lang_cfg = s_lang_cfg;
     s_boot_rt_h_cfg = is_docked_mode() ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
     {
         char rtbuf[16];
@@ -566,6 +568,7 @@ static void save_config(void)
     fprintf(f, "swap_xy=%d\n", xbox_nx_get_swap_xy());
     fprintf(f, "song_shortcuts=%d\n", song_cursor_get_enabled());
     fprintf(f, "fps_overlay=%d\n", nv2a_dk_get_fps_overlay());
+    fprintf(f, "lang=%s\n", s_lang_cfg == 1 ? "pt-br" : "en");
     fclose(f);
     /* Switch FatFs rename fails if destination already exists */
     remove(CFG_PATH);
@@ -652,29 +655,38 @@ static void activate_option(int tab, int row, int dir)
     } else if (tab == 2) { /* SISTEMA */
         switch (row) {
         case 0:
-            xbox_nx_set_rumble(!xbox_nx_get_rumble());
+            s_lang_cfg = !s_lang_cfg;
+            setenv("DEFJAM_LANG", s_lang_cfg == 1 ? "pt-br" : "en", 1);
+            show_toast(s_lang_cfg == 1
+                ? "Reinicie o jogo para aplicar Portugues (BR)."
+                : "Restart the game to apply English.", 3500);
             break;
         case 1:
-            xbox_nx_set_swap_ab(!xbox_nx_get_swap_ab());
+            xbox_nx_set_rumble(!xbox_nx_get_rumble());
             break;
         case 2:
+            xbox_nx_set_swap_ab(!xbox_nx_get_swap_ab());
+            break;
+        case 3:
             xbox_nx_set_swap_xy(!xbox_nx_get_swap_xy());
             break;
-        case 3: {
+        case 4: {
             int next_gpu = step_int(switch_nx_get_gpu_mhz(), kGpuSteps, 3, dir);
             switch_nx_set_gpu_mhz(next_gpu);
             break;
         }
-        case 4:
+        case 5:
             persist = 0;
             if (defjam_updater_is_ready()) {
                 s_confirm_restart = 1;
                 s_confirm_sel = 0;
             } else {
                 defjam_updater_check_manual();
-                show_toast(mod_menu_is_es()
-                    ? "Buscando actualizaciones en GitHub..."
-                    : "Checking GitHub for updates...", 4000);
+                show_toast(mod_menu_is_pt()
+                    ? "Verificando atualizacoes no GitHub..."
+                    : (mod_menu_is_es()
+                        ? "Buscando actualizaciones en GitHub..."
+                        : "Checking GitHub for updates..."), 4000);
             }
             break;
         }
@@ -842,62 +854,97 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
         }
         }
     } else {
+        int pt = mod_menu_is_pt();
         switch (row) {
         case 0: {
-            int on = xbox_nx_get_rumble();
-            *label = es ? "Vibración (HD Rumble)" : "Rumble (HD Rumble)";
-            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = es
-                ? "Activa o desactiva la vibración de los Joy-Con / Pro Controller."
-                : "Enables or disables Joy-Con / Pro Controller vibration.";
-            *is_on = on;
+            int is_pt = (s_lang_cfg == 1);
+            int has_pt = (access("sdmc:/switch/defjamx_re/mods/pt-br-sanvg/game/default.xbe", F_OK) == 0);
+            *label = pt ? "Idioma do Jogo" : (es ? "Idioma del Juego" : "Game Language");
+            if (s_lang_cfg != s_boot_lang_cfg)
+                snprintf(val, val_cap, "%s *", is_pt ? "PT-BR" : "English");
+            else
+                snprintf(val, val_cap, "%s", is_pt ? "PT-BR" : "English");
+            if (is_pt && !has_pt) {
+                *desc = pt
+                    ? "Pacote PT-BR nao encontrado em mods/pt-br-sanvg/game/. Instale para ativar (* reiniciar)."
+                    : "PT-BR pack not found in mods/pt-br-sanvg/game/. Install it to enable (* restart).";
+            } else {
+                *desc = pt
+                    ? "Alterna entre Portugues (Brasil) e Ingles nos menus, legendas e jogo (* requer reiniciar)."
+                    : (es
+                        ? "Alterna entre Portugues (Brasil) e Ingles (* requiere reiniciar)."
+                        : "Switches between Portuguese (Brazil) and English for menus, subtitles and game (* restart required).");
+            }
+            *is_on = is_pt;
             break;
         }
         case 1: {
-            int sw = xbox_nx_get_swap_ab();
-            *label = es ? "Intercambiar A / B" : "Swap A / B";
-            snprintf(val, val_cap, "%s", sw ? "ON" : "OFF");
-            *desc = es
-                ? "Intercambia los botones A y B de forma independiente (estilo Xbox)."
-                : "Independently swaps A and B face buttons (Xbox position).";
-            *is_on = sw;
+            int on = xbox_nx_get_rumble();
+            *label = pt ? "Vibracao (HD Rumble)" : (es ? "Vibración (HD Rumble)" : "Rumble (HD Rumble)");
+            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
+            *desc = pt
+                ? "Ativa ou desativa a vibracao dos Joy-Con / Pro Controller."
+                : (es
+                    ? "Activa o desactiva la vibración de los Joy-Con / Pro Controller."
+                    : "Enables or disables Joy-Con / Pro Controller vibration.");
+            *is_on = on;
             break;
         }
         case 2: {
-            int sw = xbox_nx_get_swap_xy();
-            *label = es ? "Intercambiar X / Y" : "Swap X / Y";
+            int sw = xbox_nx_get_swap_ab();
+            *label = pt ? "Inverter A / B" : (es ? "Intercambiar A / B" : "Swap A / B");
             snprintf(val, val_cap, "%s", sw ? "ON" : "OFF");
-            *desc = es
-                ? "Intercambia los botones X e Y de forma independiente (estilo Xbox)."
-                : "Independently swaps X and Y face buttons (Xbox position).";
+            *desc = pt
+                ? "Inverte os botoes A e B (funcao e icones visuais na tela, aplicado ao vivo)."
+                : (es
+                    ? "Intercambia los botones A y B de forma independiente (estilo Xbox)."
+                    : "Independently swaps A and B buttons and on-screen icons (applied live).");
             *is_on = sw;
             break;
         }
         case 3: {
-            int mhz = switch_nx_get_gpu_mhz();
-            *label = es ? "Perfil GPU (Oficial)" : "GPU Profile (Official)";
-            snprintf(val, val_cap, "%d MHz", mhz);
-            *desc = es
-                ? "307 MHz (stock portátil), 384 MHz (boost oficial), 460 MHz. CPU siempre stock 1020 MHz."
-                : "307 MHz (stock handheld), 384 MHz (official boost), 460 MHz. CPU stays stock 1020 MHz.";
+            int sw = xbox_nx_get_swap_xy();
+            *label = pt ? "Inverter X / Y" : (es ? "Intercambiar X / Y" : "Swap X / Y");
+            snprintf(val, val_cap, "%s", sw ? "ON" : "OFF");
+            *desc = pt
+                ? "Inverte os botoes X e Y (funcao e icones visuais na tela, aplicado ao vivo)."
+                : (es
+                    ? "Intercambia los botones X e Y de forma independiente (estilo Xbox)."
+                    : "Independently swaps X and Y buttons and on-screen icons (applied live).");
+            *is_on = sw;
             break;
         }
         case 4: {
+            int mhz = switch_nx_get_gpu_mhz();
+            *label = pt ? "Perfil GPU (Oficial)" : (es ? "Perfil GPU (Oficial)" : "GPU Profile (Official)");
+            snprintf(val, val_cap, "%d MHz", mhz);
+            *desc = pt
+                ? "307 MHz (stock portatil), 384 MHz (boost oficial), 460 MHz. CPU sempre stock 1020 MHz."
+                : (es
+                    ? "307 MHz (stock portátil), 384 MHz (boost oficial), 460 MHz. CPU siempre stock 1020 MHz."
+                    : "307 MHz (stock handheld), 384 MHz (official boost), 460 MHz. CPU stays stock 1020 MHz.");
+            break;
+        }
+        case 5: {
             *is_action = 1;
             if (defjam_updater_is_ready()) {
                 char tag[32];
                 defjam_updater_get_installed_tag(tag, sizeof(tag));
-                *label = es ? "Reiniciar para Actualizar" : "Restart to Apply Update";
+                *label = pt ? "Reiniciar para Atualizar" : (es ? "Reiniciar para Actualizar" : "Restart to Apply Update");
                 snprintf(val, val_cap, "%s", tag[0] ? tag : "READY");
-                *desc = es
-                    ? "Nueva versión descargada en la SD. Pulsa A para reiniciar y aplicar."
-                    : "New release staged on SD. Press A to restart and apply.";
+                *desc = pt
+                    ? "Nova versao baixada no SD. Aperte A para reiniciar e aplicar."
+                    : (es
+                        ? "Nueva versión descargada en la SD. Pulsa A para reiniciar y aplicar."
+                        : "New release staged on SD. Press A to restart and apply.");
             } else {
-                *label = es ? "Buscar Actualizaciones (GitHub)" : "Check for Updates (GitHub)";
+                *label = pt ? "Buscar Atualizacoes (GitHub)" : (es ? "Buscar Actualizaciones (GitHub)" : "Check for Updates (GitHub)");
                 snprintf(val, val_cap, "CHECK");
-                *desc = es
-                    ? "Comprueba lemooz/dfjamny-nx en GitHub y actualiza el NRO automáticamente."
-                    : "Checks lemooz/dfjamny-nx releases on GitHub and self-updates the NRO.";
+                *desc = pt
+                    ? "Verifica lemooz/dfjamny-nx no GitHub e atualiza o NRO automaticamente."
+                    : (es
+                        ? "Comprueba lemooz/dfjamny-nx en GitHub y actualiza el NRO automáticamente."
+                        : "Checks lemooz/dfjamny-nx releases on GitHub and self-updates the NRO.");
             }
             break;
         }

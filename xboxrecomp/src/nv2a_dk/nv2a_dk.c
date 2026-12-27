@@ -3508,6 +3508,7 @@ static uint32_t tex_get(uint32_t va, uint32_t pal_va, uint32_t pal_reg,
         if (hd_path) {
             int want_sync = (wide_info != NULL) ||
                             (strstr(hd_path, "es-zarf") != NULL) ||
+                            (strstr(hd_path, "pt-br-sanvg") != NULL) ||
                             (strstr(hd_path, "hd-fighter-portraits") != NULL) ||
                             (strstr(hd_path, "menu-ui-hd-wide") != NULL);
             if (s_hd_async_on && !want_sync) {
