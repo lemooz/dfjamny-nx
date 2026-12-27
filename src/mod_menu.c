@@ -26,6 +26,7 @@
 #include "unlock_ram.h"
 #include "widescreen.h"
 #include "song_cursor.h"
+#include "updater.h"
 
 /* External live getters/setters implemented in nv2a_dk.c, switch_nx.c, xinput_nx.c */
 __attribute__((weak)) int   nv2a_dk_get_fps_overlay(void) { return 0; }
@@ -36,6 +37,10 @@ __attribute__((weak)) float nv2a_dk_get_lod_bias(void) { return -0.25f; }
 __attribute__((weak)) void  nv2a_dk_set_lod_bias(float bias) { (void)bias; }
 __attribute__((weak)) float nv2a_dk_get_rcas(void) { return 0.35f; }
 __attribute__((weak)) void  nv2a_dk_set_rcas(float strength) { (void)strength; }
+__attribute__((weak)) int   nv2a_dk_get_oled_boost(void) { return 0; }
+__attribute__((weak)) void  nv2a_dk_set_oled_boost(int on) { (void)on; }
+__attribute__((weak)) int   nv2a_dk_get_brightness(void) { return 100; }
+__attribute__((weak)) void  nv2a_dk_set_brightness(int pct) { (void)pct; }
 
 __attribute__((weak)) int   switch_nx_get_gpu_mhz(void) { return 307; }
 __attribute__((weak)) int   switch_nx_set_gpu_mhz(int mhz) { (void)mhz; return 0; }
@@ -44,6 +49,10 @@ __attribute__((weak)) int   xbox_nx_get_rumble(void) { return 1; }
 __attribute__((weak)) void  xbox_nx_set_rumble(int on) { (void)on; }
 __attribute__((weak)) int   xbox_nx_get_nintendo_layout(void) { return 1; }
 __attribute__((weak)) void  xbox_nx_set_nintendo_layout(int on) { (void)on; }
+__attribute__((weak)) int   xbox_nx_get_swap_ab(void) { return 0; }
+__attribute__((weak)) void  xbox_nx_set_swap_ab(int on) { (void)on; }
+__attribute__((weak)) int   xbox_nx_get_swap_xy(void) { return 0; }
+__attribute__((weak)) void  xbox_nx_set_swap_xy(int on) { (void)on; }
 
 #define CFG_PATH "sdmc:/switch/defjamx_re/modmenu.cfg"
 #define CFG_TMP  "sdmc:/switch/defjamx_re/modmenu.cfg.tmp"
@@ -85,6 +94,10 @@ static int s_tab = 0;
 static int s_cursor[3] = { 0, 0, 0 };
 static int s_unlock_cfg = 0;
 static int s_ws_cfg = 1;
+static int s_skip_intro_cfg = 0;
+static int s_rt_h_handheld_cfg = 480;
+static int s_rt_h_docked_cfg = 540;
+static int s_boot_rt_h_cfg = 480;
 
 static int is_docked_mode(void)
 {
@@ -103,8 +116,11 @@ static char s_nro_path[256] = "sdmc:/switch/defjamx_re/defjamx.nro";
 
 static int needs_restart(void)
 {
+    int cur_rt = is_docked_mode() ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
     return (s_unlock_cfg != s_boot_unlock_cfg) ||
-           (s_ws_cfg != s_boot_ws_cfg);
+           (s_ws_cfg != s_boot_ws_cfg) ||
+           (cur_rt != s_boot_rt_h_cfg) ||
+           defjam_updater_is_ready();
 }
 
 void defjam_mod_menu_set_nro_path(const char *path)
@@ -357,6 +373,9 @@ static void draw_text_right(int x_right, int y_top, int px_size, uint32_t col, c
 static const int kAfSteps[] = { 1, 2, 4, 8, 16 };
 static const float kRcasSteps[] = { 0.0f, 0.25f, 0.35f, 0.50f, 0.75f, 1.0f };
 static const float kLodSteps[] = { -0.50f, -0.25f, 0.0f, 0.25f };
+static const int kBrightnessSteps[] = { 70, 80, 90, 100, 110, 120, 130 };
+static const int kRtHeightSteps[] = { 480, 540, 720 };
+static const int kGpuSteps[] = { 307, 384, 460 };
 
 static int mod_menu_is_es(void)
 {
@@ -396,7 +415,7 @@ static int mod_menu_is_es(void)
 
 static const char *kTabNamesEs[3] = { "MODS", "VIDEO", "SISTEMA" };
 static const char *kTabNamesEn[3] = { "MODS", "VIDEO", "SYSTEM" };
-static const int kTabCounts[3] = { 2, 5, 2 };
+static const int kTabCounts[3] = { 3, 7, 5 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -423,7 +442,8 @@ static float step_float(float cur, const float *arr, int n, int dir)
 void defjam_mod_menu_load_config(void)
 {
     /* Automatic Portátil (480p) / Docked (540p) + SMAA 0.10 (optimized early-stencil + zero-copy) */
-    setenv("DEFJAM_RT_HEIGHT", is_docked_mode() ? "540" : "480", 1);
+    s_rt_h_handheld_cfg = 480;
+    s_rt_h_docked_cfg = 540;
     setenv("DEFJAM_SMAA", "1", 0);
 
     FILE *f = fopen(CFG_PATH, "r");
@@ -433,6 +453,14 @@ void defjam_mod_menu_load_config(void)
         const char *ua = getenv("DEFJAM_UNLOCK_ALL");
         if (!ua || !*ua) ua = getenv("RECOMP_UNLOCK_ALL");
         if (ua && *ua) s_unlock_cfg = (strcmp(ua, "0") != 0) ? 1 : 0;
+        const char *si = getenv("DEFJAM_SKIP_INTRO");
+        if (si && *si) s_skip_intro_cfg = (strcmp(si, "0") != 0) ? 1 : 0;
+        s_boot_rt_h_cfg = is_docked_mode() ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
+        {
+            char rtbuf[16];
+            snprintf(rtbuf, sizeof(rtbuf), "%d", s_boot_rt_h_cfg);
+            setenv("DEFJAM_RT_HEIGHT", rtbuf, 1);
+        }
         s_boot_unlock_cfg = s_unlock_cfg;
         s_boot_ws_cfg = s_ws_cfg;
         return;
@@ -452,6 +480,16 @@ void defjam_mod_menu_load_config(void)
             setenv("DEFJAM_RCAS", val, 1);
         } else if (strcmp(line, "lod_bias") == 0) {
             setenv("DEFJAM_LOD_BIAS", val, 1);
+        } else if (strcmp(line, "oled_boost") == 0) {
+            setenv("DEFJAM_OLED_BOOST", val, 1);
+        } else if (strcmp(line, "brightness") == 0) {
+            setenv("DEFJAM_BRIGHTNESS", val, 1);
+        } else if (strcmp(line, "rt_height_handheld") == 0) {
+            int h = atoi(val);
+            if (h == 480 || h == 540 || h == 720) s_rt_h_handheld_cfg = h;
+        } else if (strcmp(line, "rt_height_docked") == 0) {
+            int h = atoi(val);
+            if (h == 480 || h == 540 || h == 720) s_rt_h_docked_cfg = h;
         } else if (strcmp(line, "widescreen") == 0) {
             s_ws_cfg = (strcmp(val, "0") != 0) ? 1 : 0;
             setenv("RECOMP_WIDESCREEN", s_ws_cfg ? "1" : "0", 1);
@@ -463,8 +501,15 @@ void defjam_mod_menu_load_config(void)
             setenv("RECOMP_RUMBLE", val, 1);
         } else if (strcmp(line, "nintendo_layout") == 0) {
             setenv("RECOMP_PAD_LAYOUT", strcmp(val, "0") == 0 ? "position" : "label", 1);
+        } else if (strcmp(line, "swap_ab") == 0) {
+            setenv("RECOMP_SWAP_AB", val, 1);
+        } else if (strcmp(line, "swap_xy") == 0) {
+            setenv("RECOMP_SWAP_XY", val, 1);
         } else if (strcmp(line, "song_shortcuts") == 0) {
             setenv("DEFJAM_SONG_SHORTCUTS", val, 1);
+        } else if (strcmp(line, "skip_intro") == 0) {
+            s_skip_intro_cfg = (strcmp(val, "0") != 0) ? 1 : 0;
+            setenv("DEFJAM_SKIP_INTRO", s_skip_intro_cfg ? "1" : "0", 1);
         } else if (strcmp(line, "unlock_all") == 0) {
             s_unlock_cfg = (strcmp(val, "0") != 0) ? 1 : 0;
             setenv("DEFJAM_UNLOCK_ALL", s_unlock_cfg ? "1" : "0", 1);
@@ -473,6 +518,12 @@ void defjam_mod_menu_load_config(void)
         }
     }
     fclose(f);
+    s_boot_rt_h_cfg = is_docked_mode() ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
+    {
+        char rtbuf[16];
+        snprintf(rtbuf, sizeof(rtbuf), "%d", s_boot_rt_h_cfg);
+        setenv("DEFJAM_RT_HEIGHT", rtbuf, 1);
+    }
     s_boot_unlock_cfg = s_unlock_cfg;
     s_boot_ws_cfg = s_ws_cfg;
     fprintf(stderr, "[MODMENU] Loaded %s\n", CFG_PATH);
@@ -488,13 +539,20 @@ static void save_config(void)
     }
     fprintf(f, "# Def Jam NX Mod Menu settings\n");
     fprintf(f, "unlock_all=%d\n", s_unlock_cfg);
+    fprintf(f, "skip_intro=%d\n", s_skip_intro_cfg);
     fprintf(f, "af=%d\n", nv2a_dk_get_af());
     fprintf(f, "rcas=%.2f\n", nv2a_dk_get_rcas());
     fprintf(f, "lod_bias=%.2f\n", nv2a_dk_get_lod_bias());
+    fprintf(f, "oled_boost=%d\n", nv2a_dk_get_oled_boost());
+    fprintf(f, "brightness=%d\n", nv2a_dk_get_brightness());
+    fprintf(f, "rt_height_handheld=%d\n", s_rt_h_handheld_cfg);
+    fprintf(f, "rt_height_docked=%d\n", s_rt_h_docked_cfg);
     fprintf(f, "widescreen=%d\n", s_ws_cfg);
     fprintf(f, "gpu_mhz=%d\n", switch_nx_get_gpu_mhz());
     fprintf(f, "rumble=%d\n", xbox_nx_get_rumble());
     fprintf(f, "nintendo_layout=%d\n", xbox_nx_get_nintendo_layout());
+    fprintf(f, "swap_ab=%d\n", xbox_nx_get_swap_ab());
+    fprintf(f, "swap_xy=%d\n", xbox_nx_get_swap_xy());
     fprintf(f, "song_shortcuts=%d\n", song_cursor_get_enabled());
     fprintf(f, "fps_overlay=%d\n", nv2a_dk_get_fps_overlay());
     fclose(f);
@@ -518,6 +576,10 @@ static void activate_option(int tab, int row, int dir)
         case 1:
             song_cursor_set_enabled(!song_cursor_get_enabled());
             break;
+        case 2:
+            s_skip_intro_cfg = !s_skip_intro_cfg;
+            setenv("DEFJAM_SKIP_INTRO", s_skip_intro_cfg ? "1" : "0", 1);
+            break;
         }
     } else if (tab == 1) { /* VIDEO */
         switch (row) {
@@ -531,9 +593,21 @@ static void activate_option(int tab, int row, int dir)
             nv2a_dk_set_rcas(step_float(nv2a_dk_get_rcas(), kRcasSteps, 6, dir));
             break;
         case 3:
-            nv2a_dk_set_lod_bias(step_float(nv2a_dk_get_lod_bias(), kLodSteps, 4, dir));
+            nv2a_dk_set_oled_boost(!nv2a_dk_get_oled_boost());
             break;
         case 4:
+            nv2a_dk_set_brightness(step_int(nv2a_dk_get_brightness(), kBrightnessSteps, 7, dir));
+            break;
+        case 5:
+            if (is_docked_mode())
+                s_rt_h_docked_cfg = step_int(s_rt_h_docked_cfg, kRtHeightSteps, 3, dir);
+            else
+                s_rt_h_handheld_cfg = step_int(s_rt_h_handheld_cfg, kRtHeightSteps, 3, dir);
+            show_toast(mod_menu_is_es()
+                ? "Reinicia el juego para aplicar la resolucion."
+                : "Restart the game to apply resolution.", 3000);
+            break;
+        case 6:
             s_ws_cfg = !s_ws_cfg;
             show_toast(mod_menu_is_es()
                 ? "Reinicia el juego para aplicar."
@@ -546,7 +620,27 @@ static void activate_option(int tab, int row, int dir)
             xbox_nx_set_rumble(!xbox_nx_get_rumble());
             break;
         case 1:
-            xbox_nx_set_nintendo_layout(!xbox_nx_get_nintendo_layout());
+            xbox_nx_set_swap_ab(!xbox_nx_get_swap_ab());
+            break;
+        case 2:
+            xbox_nx_set_swap_xy(!xbox_nx_get_swap_xy());
+            break;
+        case 3: {
+            int next_gpu = step_int(switch_nx_get_gpu_mhz(), kGpuSteps, 3, dir);
+            switch_nx_set_gpu_mhz(next_gpu);
+            break;
+        }
+        case 4:
+            persist = 0;
+            if (defjam_updater_is_ready()) {
+                s_confirm_restart = 1;
+                s_confirm_sel = 0;
+            } else {
+                defjam_updater_check_manual();
+                show_toast(mod_menu_is_es()
+                    ? "Buscando actualizaciones en GitHub..."
+                    : "Checking GitHub for updates...", 4000);
+            }
             break;
         }
     }
@@ -590,6 +684,16 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             *is_on = on;
             break;
         }
+        case 2: {
+            int on = s_skip_intro_cfg;
+            *label = es ? "Saltar Intros al Iniciar" : "Skip Intro Movies";
+            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
+            *desc = es
+                ? "Salta los logos EA/THX al arrancar directo a Press Start (próximo inicio)."
+                : "Skips EA/THX intro logos straight to Press Start on next boot.";
+            *is_on = on;
+            break;
+        }
         }
     } else if (tab == 1) {
         switch (row) {
@@ -621,14 +725,42 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             *is_on = (rc > 0.01f);
             break;
         }
-        case 3:
-            *label = "Mipmap LOD Bias";
-            snprintf(val, val_cap, "%+.2f", nv2a_dk_get_lod_bias());
+        case 3: {
+            int on = nv2a_dk_get_oled_boost();
+            *label = es ? "Realce Gamma OLED" : "OLED Gamma Boost";
+            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
             *desc = es
-                ? "Ajusta la nitidez de mipmaps. Valores negativos dan texturas más definidas."
-                : "Adjusts mipmap sharpness. Negative values produce crisper textures.";
+                ? "Eleva ligeramente sombras y gama para pantallas Switch OLED. Aplicado en vivo."
+                : "Lifts dark gamma slightly for Switch OLED screens. Applied live.";
+            *is_on = on;
             break;
+        }
         case 4: {
+            int br = nv2a_dk_get_brightness();
+            *label = es ? "Brillo de Imagen" : "Brightness";
+            snprintf(val, val_cap, "%d%%", br);
+            *desc = es
+                ? "Ajuste fino de brillo final (70% a 130%). Aplicado en vivo."
+                : "Fine final image brightness control (70% to 130%). Applied live.";
+            *is_on = (br != 100);
+            break;
+        }
+        case 5: {
+            int docked = is_docked_mode();
+            int cur_rt = docked ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
+            *label = docked
+                ? (es ? "Escala Docked" : "Docked Resolution")
+                : (es ? "Escala Portátil" : "Handheld Resolution");
+            if (cur_rt != s_boot_rt_h_cfg)
+                snprintf(val, val_cap, "%dp *", cur_rt);
+            else
+                snprintf(val, val_cap, "%dp", cur_rt);
+            *desc = es
+                ? "Altura interna Deko3D separada para Portátil y Docked (* requiere reiniciar)."
+                : "Separate Deko3D internal render height for Handheld/Docked (* restart required).";
+            break;
+        }
+        case 6: {
             int on = s_ws_cfg;
             *label = "Widescreen 16:9";
             if (s_ws_cfg != s_boot_ws_cfg)
@@ -655,12 +787,51 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             break;
         }
         case 1: {
-            int nin = xbox_nx_get_nintendo_layout();
-            *label = es ? "Disposición Botones" : "Button Layout";
-            snprintf(val, val_cap, "%s", nin ? "Nintendo" : "Xbox");
+            int sw = xbox_nx_get_swap_ab();
+            *label = es ? "Intercambiar A / B" : "Swap A / B";
+            snprintf(val, val_cap, "%s", sw ? "ON" : "OFF");
             *desc = es
-                ? "Nintendo usa las letras A/B/X/Y de la consola. Xbox intercambia A↔B y X↔Y."
-                : "Nintendo matches the console A/B/X/Y labels. Xbox swaps A↔B and X↔Y.";
+                ? "Intercambia los botones A y B de forma independiente (estilo Xbox)."
+                : "Independently swaps A and B face buttons (Xbox position).";
+            *is_on = sw;
+            break;
+        }
+        case 2: {
+            int sw = xbox_nx_get_swap_xy();
+            *label = es ? "Intercambiar X / Y" : "Swap X / Y";
+            snprintf(val, val_cap, "%s", sw ? "ON" : "OFF");
+            *desc = es
+                ? "Intercambia los botones X e Y de forma independiente (estilo Xbox)."
+                : "Independently swaps X and Y face buttons (Xbox position).";
+            *is_on = sw;
+            break;
+        }
+        case 3: {
+            int mhz = switch_nx_get_gpu_mhz();
+            *label = es ? "Perfil GPU (Oficial)" : "GPU Profile (Official)";
+            snprintf(val, val_cap, "%d MHz", mhz);
+            *desc = es
+                ? "307 MHz (stock portátil), 384 MHz (boost oficial), 460 MHz. CPU siempre stock 1020 MHz."
+                : "307 MHz (stock handheld), 384 MHz (official boost), 460 MHz. CPU stays stock 1020 MHz.";
+            break;
+        }
+        case 4: {
+            *is_action = 1;
+            if (defjam_updater_is_ready()) {
+                char tag[32];
+                defjam_updater_get_installed_tag(tag, sizeof(tag));
+                *label = es ? "Reiniciar para Actualizar" : "Restart to Apply Update";
+                snprintf(val, val_cap, "%s", tag[0] ? tag : "READY");
+                *desc = es
+                    ? "Nueva versión descargada en la SD. Pulsa A para reiniciar y aplicar."
+                    : "New release staged on SD. Press A to restart and apply.";
+            } else {
+                *label = es ? "Buscar Actualizaciones (GitHub)" : "Check for Updates (GitHub)";
+                snprintf(val, val_cap, "CHECK");
+                *desc = es
+                    ? "Comprueba lemooz/dfjamny-nx en GitHub y actualiza el NRO automáticamente."
+                    : "Checks lemooz/dfjamny-nx releases on GitHub and self-updates the NRO.";
+            }
             break;
         }
         }
@@ -825,11 +996,13 @@ static void render_menu(void)
         draw_text(px_pill + (pw_pill - vw) / 2, py_pill + (pill_h - 15) / 2, 15, pill_fg, val);
     }
 
-    /* Draw description / toast wrapped inside the left poster card */
+    /* Draw description / updater banner / toast wrapped inside the left poster card */
     uint64_t now = menu_now_ms();
-    int is_toast = (s_toast[0] && now < s_toast_until_ms);
-    const char *box_title = is_toast ? (es ? "AVISO" : "NOTICE") : sel_label;
-    const char *box_body  = is_toast ? s_toast : sel_desc;
+    char upd_banner[128];
+    int has_upd_banner = defjam_updater_get_banner(upd_banner, sizeof(upd_banner));
+    int is_toast = (s_toast[0] && now < s_toast_until_ms) || has_upd_banner;
+    const char *box_title = is_toast ? (has_upd_banner ? "UPDATER" : (es ? "AVISO" : "NOTICE")) : sel_label;
+    const char *box_body  = has_upd_banner ? upd_banner : ((s_toast[0] && now < s_toast_until_ms) ? s_toast : sel_desc);
     int max_w = bw_card - 24;
     int title_end_y = draw_wrapped_text(bx + 12, by + 11, max_w, by + 48, 12, 15,
                                         COL_GOLD, box_title);

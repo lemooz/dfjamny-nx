@@ -295,6 +295,14 @@ static float       s_af = 16.0f;
 static float       s_lod_bias = -0.25f;
 static float       s_rcas_strength = 0.35f;
 static float       s_rcas_con = 0.406126f;
+static int         s_oled_boost = 0;
+static int         s_brightness = 100;
+__attribute__((weak)) void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh) {
+    (void)rw; (void)rh; (void)ow; (void)oh;
+}
+static inline int post_pass_active(void) {
+    return s_rcas_ready && (s_rcas_strength > 0.001f || s_oled_boost != 0 || s_brightness != 100);
+}
 typedef struct {
     float params[4];
 } RcasUniforms;
@@ -391,6 +399,14 @@ void  nv2a_dk_set_rcas(float strength) {
     if (strength > 1.0f) strength = 1.0f;
     s_rcas_strength = strength;
     s_rcas_con = exp2f(-(1.0f - s_rcas_strength) * 2.0f);
+}
+int   nv2a_dk_get_oled_boost(void) { return s_oled_boost; }
+void  nv2a_dk_set_oled_boost(int on) { s_oled_boost = on ? 1 : 0; }
+int   nv2a_dk_get_brightness(void) { return s_brightness; }
+void  nv2a_dk_set_brightness(int pct) {
+    if (pct < 70) pct = 70;
+    if (pct > 130) pct = 130;
+    s_brightness = pct;
 }
 int   nv2a_dk_get_fxaa(void) { return s_fxaa_enabled; }
 void  nv2a_dk_set_fxaa(int on) { s_fxaa_enabled = on ? 1 : 0; }
@@ -1168,6 +1184,8 @@ static const char s_rcas_fs_src[] =
     "    nz = -0.5 * nz + 1.0;\n"
     "    lobe *= nz;\n"
     "    vec3 outC = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);\n"
+    "    if (u_params.y > 0.5) outC = pow(max(outC, vec3(0.0)), vec3(0.90));\n"
+    "    outC *= u_params.z;\n"
     "    fragColor = vec4(clamp(outC, 0.0, 1.0), 1.0);\n"
     "}\n";
 
@@ -2244,6 +2262,10 @@ static int dk_init(void)
             s_rcas_strength = 0.0f;
         }
         s_rcas_con = exp2f(-(1.0f - s_rcas_strength) * 2.0f);
+        const char *env_oled = getenv("DEFJAM_OLED_BOOST");
+        if (env_oled && *env_oled) s_oled_boost = (strcmp(env_oled, "0") != 0) ? 1 : 0;
+        const char *env_br = getenv("DEFJAM_BRIGHTNESS");
+        if (env_br && *env_br) nv2a_dk_set_brightness(atoi(env_br));
         const char *env_fxaa = getenv("DEFJAM_FXAA");
         s_fxaa_enabled = (env_fxaa && *env_fxaa == '1') ? 1 : 0;
         const char *env_smaa = getenv("DEFJAM_SMAA");
@@ -2376,7 +2398,7 @@ static int dk_init(void)
     if (nv2a_dk_uam_get_or_compile(0xB1170002ULL, NV2A_UAM_FRAGMENT, s_blit_fs_src, &dksh, &sz)) {
         upload_shader_dksh(dksh, sz, &s_blit_fs, NULL); free(dksh);
     }
-    if (nv2a_dk_uam_get_or_compile(0xB117000BULL, NV2A_UAM_FRAGMENT, s_rcas_fs_src, &dksh, &sz)) {
+    if (nv2a_dk_uam_get_or_compile(0xB117000CULL, NV2A_UAM_FRAGMENT, s_rcas_fs_src, &dksh, &sz)) {
         upload_shader_dksh(dksh, sz, &s_rcas_fs, NULL); free(dksh);
         s_rcas_ready = 1;
     }
@@ -5240,12 +5262,14 @@ static void dk_present_mod_menu_frame(int frozen_rt, int frozen_wide, int frozen
             dkCmdBufDraw(cb, DkPrimitive_Triangles, 3, 1, 0, 0);
 
             dkCmdBufSetScissors(cb, 0, &sc_43, 1);
-            if (s_rcas_ready && s_rcas_strength > 0.001f) {
+            if (post_pass_active()) {
                 DkGpuAddr ru_gpu = 0;
                 RcasUniforms *ru = (RcasUniforms *)data_alloc(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT, &ru_gpu);
                 if (ru) {
-                    ru->params[0] = s_rcas_con;
-                    ru->params[1] = ru->params[2] = ru->params[3] = 0.0f;
+                    ru->params[0] = (s_rcas_strength > 0.001f) ? s_rcas_con : 0.0f;
+                    ru->params[1] = s_oled_boost ? 1.0f : 0.0f;
+                    ru->params[2] = (float)s_brightness * 0.01f;
+                    ru->params[3] = 0.0f;
                     const DkShader *rsh[2] = { &s_blit_vs, &s_rcas_fs };
                     dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, rsh, 2);
                     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 1, ru_gpu, align_up(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT));
@@ -5263,12 +5287,14 @@ static void dk_present_mod_menu_frame(int frozen_rt, int frozen_wide, int frozen
             dkCmdBufSetScissors(cb, 0, &sc, 1);
             dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
             int use_pp = 0;
-            if (s_rcas_ready && s_rcas_strength > 0.001f) {
+            if (post_pass_active()) {
                 DkGpuAddr ru_gpu = 0;
                 RcasUniforms *ru = (RcasUniforms *)data_alloc(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT, &ru_gpu);
                 if (ru) {
-                    ru->params[0] = s_rcas_con;
-                    ru->params[1] = ru->params[2] = ru->params[3] = 0.0f;
+                    ru->params[0] = (s_rcas_strength > 0.001f) ? s_rcas_con : 0.0f;
+                    ru->params[1] = s_oled_boost ? 1.0f : 0.0f;
+                    ru->params[2] = (float)s_brightness * 0.01f;
+                    ru->params[3] = 0.0f;
                     const DkShader *rsh[2] = { &s_blit_vs, &s_rcas_fs };
                     dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, rsh, 2);
                     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 1, ru_gpu, align_up(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT));
@@ -5334,6 +5360,8 @@ static void dk_present_mod_menu_frame(int frozen_rt, int frozen_wide, int frozen
     dkQueueSubmitCommands(s_queue, cl);
     if (!dkQueueIsInErrorState(s_queue)) {
         dkQueuePresentImage(s_queue, s_swapchain, fb);
+        salty_fps_tick((uint16_t)(frozen_rt >= 0 ? s_rts[frozen_rt].w : 1280),
+                       (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H);
         s_slot_in_flight[s_cur_slot] = 1;
         s_cur_slot = (s_cur_slot + 1) % DK_NUM_SLOTS;
     }
@@ -5408,7 +5436,7 @@ static void dk_flip(void)
     }
     int smaa_direct = (use_smaa && wide && !do_sf &&
                        !(s_fxaa_ready && s_fxaa_enabled) &&
-                       !(s_rcas_ready && s_rcas_strength > 0.001f));
+                       !post_pass_active());
     const DkImageView *base_dst = use_smaa ? &s_smaa_color_view : fbv;
     if (!smaa_direct) {
         dkCmdBufBindRenderTargets(cb, &base_dst, 1, NULL);
@@ -5494,12 +5522,14 @@ static void dk_flip(void)
             if (s_fxaa_ready && s_fxaa_enabled) {
                 const DkShader *fsh[2] = { &s_blit_vs, &s_fxaa_fs };
                 dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, fsh, 2);
-            } else if (s_rcas_ready && s_rcas_strength > 0.001f) {
+            } else if (post_pass_active()) {
                 DkGpuAddr ru_gpu = 0;
                 RcasUniforms *ru = (RcasUniforms *)data_alloc(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT, &ru_gpu);
                 if (ru) {
-                    ru->params[0] = s_rcas_con;
-                    ru->params[1] = ru->params[2] = ru->params[3] = 0.0f;
+                    ru->params[0] = (s_rcas_strength > 0.001f) ? s_rcas_con : 0.0f;
+                    ru->params[1] = s_oled_boost ? 1.0f : 0.0f;
+                    ru->params[2] = (float)s_brightness * 0.01f;
+                    ru->params[3] = 0.0f;
                     const DkShader *rsh[2] = { &s_blit_vs, &s_rcas_fs };
                     dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, rsh, 2);
                     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 1, ru_gpu, align_up(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT));
@@ -5522,12 +5552,14 @@ static void dk_flip(void)
                 const DkShader *fsh[2] = { &s_blit_vs, &s_fxaa_fs };
                 dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, fsh, 2);
                 use_pp = 1;
-            } else if (s_rcas_ready && s_rcas_strength > 0.001f) {
+            } else if (post_pass_active()) {
                 DkGpuAddr ru_gpu = 0;
                 RcasUniforms *ru = (RcasUniforms *)data_alloc(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT, &ru_gpu);
                 if (ru) {
-                    ru->params[0] = s_rcas_con;
-                    ru->params[1] = ru->params[2] = ru->params[3] = 0.0f;
+                    ru->params[0] = (s_rcas_strength > 0.001f) ? s_rcas_con : 0.0f;
+                    ru->params[1] = s_oled_boost ? 1.0f : 0.0f;
+                    ru->params[2] = (float)s_brightness * 0.01f;
+                    ru->params[3] = 0.0f;
                     const DkShader *rsh[2] = { &s_blit_vs, &s_rcas_fs };
                     dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, rsh, 2);
                     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 1, ru_gpu, align_up(sizeof(RcasUniforms), DK_UNIFORM_BUF_ALIGNMENT));
@@ -5793,6 +5825,8 @@ static void dk_flip(void)
         return;
     }
     dkQueuePresentImage(s_queue, s_swapchain, fb);
+    salty_fps_tick((uint16_t)(s_last_rt >= 0 ? s_rts[s_last_rt].w : 1280),
+                   (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H);
     s_diag_t_pres += (armGetSystemTick() - _pr0);
     if (diag) {
         int err = (int)dkQueueIsInErrorState(s_queue);

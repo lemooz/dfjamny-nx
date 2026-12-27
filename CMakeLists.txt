@@ -71,6 +71,8 @@ set(GAME_SOURCES
     src/fighter_portraits.c
     src/unlock_ram.c
     src/mod_menu.c
+    src/salty_fps.cpp
+    src/updater.cpp
 )
 
 if(WIN32)
@@ -140,16 +142,17 @@ endif()
 # sdmc:/switch/defjamx_re/game/ (never an ISO); logs and defjamx_env.txt live in
 # sdmc:/switch/defjamx_re/.
 if(NINTENDO_SWITCH)
-    set(DEFJAM_SWITCH_APP_NAME "Def Jam: Fight for NY Remastered" CACHE STRING
+    set(DEFJAM_SWITCH_APP_NAME "Def Jam: Fight for NY NX" CACHE STRING
         "Title shown in the homebrew menu")
-    set(DEFJAM_SWITCH_AUTHOR "markaurel13 / Boss Shifu" CACHE STRING "Author shown in the homebrew menu")
+    set(DEFJAM_SWITCH_AUTHOR "lemooz / markaurel13 / R-drg" CACHE STRING "Author shown in the homebrew menu")
     # The release lives here, not in the cache: a cached default stays at
     # whatever the build directory was first configured with.
     # -DDEFJAM_SWITCH_VERSION_OVERRIDE=x sets another one.
-    set(DEFJAM_SWITCH_VERSION "1.0.0")
+    set(DEFJAM_SWITCH_VERSION "1.0.1")
     if(DEFJAM_SWITCH_VERSION_OVERRIDE)
         set(DEFJAM_SWITCH_VERSION "${DEFJAM_SWITCH_VERSION_OVERRIDE}")
     endif()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_PORT_VERSION="${DEFJAM_SWITCH_VERSION}")
     set(DEFJAM_SWITCH_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.jpg" CACHE FILEPATH
         "256x256 JPEG icon (libnx default when empty)")
 

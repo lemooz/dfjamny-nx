@@ -66,16 +66,22 @@ static PadState s_src[NX_SRCS];
 static int      s_ready;
 static Mutex    s_lock;
 static int      s_positional;
+static int      s_swap_ab;
+static int      s_swap_xy;
 static int      s_rotate = 1;
 
 static void nx_pad_init(void)
 {
     const char *layout = getenv("RECOMP_PAD_LAYOUT");
+    const char *env_ab = getenv("RECOMP_SWAP_AB");
+    const char *env_xy = getenv("RECOMP_SWAP_XY");
     const char *joycon = getenv("RECOMP_NX_JOYCON");
     const char *rotate = getenv("RECOMP_NX_JOYCON_ROTATE");
     int i;
 
     s_positional = layout && strcmp(layout, "position") == 0;
+    s_swap_ab = env_ab ? (strcmp(env_ab, "0") != 0) : s_positional;
+    s_swap_xy = env_xy ? (strcmp(env_xy, "0") != 0) : s_positional;
     s_rotate = !(rotate && strcmp(rotate, "0") == 0);
     padConfigureInput(NX_PADS, HidNpadStyleSet_NpadStandard);
     if (joycon && strcmp(joycon, "single") == 0) {
@@ -210,12 +216,46 @@ int xbox_nx_get_nintendo_layout(void)
         const char *layout = getenv("RECOMP_PAD_LAYOUT");
         return (layout && strcmp(layout, "position") == 0) ? 0 : 1;
     }
-    return s_positional ? 0 : 1;
+    return (s_swap_ab && s_swap_xy) ? 0 : 1;
 }
 
 void xbox_nx_set_nintendo_layout(int on)
 {
     s_positional = on ? 0 : 1;
+    s_swap_ab = s_positional;
+    s_swap_xy = s_positional;
+}
+
+int xbox_nx_get_swap_ab(void)
+{
+    if (!s_ready) {
+        const char *e = getenv("RECOMP_SWAP_AB");
+        if (e) return strcmp(e, "0") != 0;
+        return !xbox_nx_get_nintendo_layout();
+    }
+    return s_swap_ab ? 1 : 0;
+}
+
+void xbox_nx_set_swap_ab(int on)
+{
+    s_swap_ab = on ? 1 : 0;
+    s_positional = (s_swap_ab && s_swap_xy) ? 1 : 0;
+}
+
+int xbox_nx_get_swap_xy(void)
+{
+    if (!s_ready) {
+        const char *e = getenv("RECOMP_SWAP_XY");
+        if (e) return strcmp(e, "0") != 0;
+        return !xbox_nx_get_nintendo_layout();
+    }
+    return s_swap_xy ? 1 : 0;
+}
+
+void xbox_nx_set_swap_xy(int on)
+{
+    s_swap_xy = on ? 1 : 0;
+    s_positional = (s_swap_ab && s_swap_xy) ? 1 : 0;
 }
 
 int xbox_nx_pad_read(unsigned port, uint16_t *digital, uint8_t analog[8],
@@ -280,14 +320,17 @@ int xbox_nx_pad_read(unsigned port, uint16_t *digital, uint8_t analog[8],
     if (b & HidNpadButton_StickR) *digital |= 0x0080;
 
     memset(analog, 0, 8);
-    if (s_positional) {
+    if (s_swap_ab) {
         analog[NX_XBOX_A] = (b & HidNpadButton_B)  ? 255 : 0;
         analog[NX_XBOX_B] = (b & HidNpadButton_A)  ? 255 : 0;
-        analog[NX_XBOX_X] = (b & HidNpadButton_Y)  ? 255 : 0;
-        analog[NX_XBOX_Y] = (b & HidNpadButton_X)  ? 255 : 0;
     } else {
         analog[NX_XBOX_A] = (b & HidNpadButton_A)  ? 255 : 0;
         analog[NX_XBOX_B] = (b & HidNpadButton_B)  ? 255 : 0;
+    }
+    if (s_swap_xy) {
+        analog[NX_XBOX_X] = (b & HidNpadButton_Y)  ? 255 : 0;
+        analog[NX_XBOX_Y] = (b & HidNpadButton_X)  ? 255 : 0;
+    } else {
         analog[NX_XBOX_X] = (b & HidNpadButton_X)  ? 255 : 0;
         analog[NX_XBOX_Y] = (b & HidNpadButton_Y)  ? 255 : 0;
     }

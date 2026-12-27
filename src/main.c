@@ -29,6 +29,8 @@
 #include "widescreen.h"
 #include "unlock_ram.h"
 #include "mod_menu.h"
+#include "salty_fps.h"
+#include "updater.h"
 
 #ifdef __SWITCH__
 /* libnx lives in switch_nx.c: <switch.h> and the Win32 vocabulary collide. */
@@ -355,6 +357,8 @@ int main(int argc, char **argv)
     if (argc > 0 && argv && argv[0] && argv[0][0])
         defjam_mod_menu_set_nro_path(argv[0]);
     switch_boot();
+    salty_fps_init();
+    defjam_updater_start_async();
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 16u * 1024 * 1024);
     if (pthread_create(&th, &attr, game_thread, &rc) == 0) {
@@ -384,6 +388,7 @@ int main(int argc, char **argv)
 
         xa2_shutdown();
         nv2a_dk_shutdown();
+        salty_fps_exit();
         fprintf(stderr, "[MODMENU] Clean restart via appletRestartProgram()\n");
         fflush(stderr);
         switch_shutdown();
@@ -391,6 +396,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    salty_fps_exit();
     switch_shutdown();
     return rc;
 }
