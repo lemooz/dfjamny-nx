@@ -165,8 +165,17 @@ extern "C" void salty_fps_init(void) {
             size_t(reinterpret_cast<uint8_t*>(found) - base));
 }
 
-extern "C" void salty_fps_tick(uint16_t render_w, uint16_t render_h, uint16_t out_w, uint16_t out_h) {
-    if (!g_ready.load(std::memory_order_acquire) || !g_blk) return;
+static uint32_t g_retry_frames = 0;
+static bool g_retried = false;
+
+extern "C" void salty_fps_tick(uint16_t render_w, uint16_t render_h, uint16_t out_w, uint16_t out_h, uint8_t target_fps) {
+    if (!g_ready.load(std::memory_order_acquire) || !g_blk) {
+        if (!g_retried && ++g_retry_frames == 60) {
+            g_retried = true;
+            salty_fps_init();
+        }
+        return;
+    }
 
     const uint64_t now = armGetSystemTick();
     const uint64_t dt = (now > g_last_tick) ? (now - g_last_tick) : 1;
@@ -192,6 +201,10 @@ extern "C" void salty_fps_tick(uint16_t render_w, uint16_t render_h, uint16_t ou
     }
 
     g_blk->pluginActive = true;
+    if (target_fps > 0) {
+        g_blk->FPSlocked = target_fps;
+        g_blk->FPSlockedDocked = target_fps;
+    }
     g_blk->frameNumber++;
     if (render_w && render_h) {
         g_blk->renderCalls[0] = {render_w, render_h, 1};
@@ -215,8 +228,8 @@ extern "C" void salty_fps_exit(void) {
 }
 #else
 extern "C" void salty_fps_init(void) {}
-extern "C" void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh) {
-    (void)rw; (void)rh; (void)ow; (void)oh;
+extern "C" void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh, uint8_t tf) {
+    (void)rw; (void)rh; (void)ow; (void)oh; (void)tf;
 }
 extern "C" void salty_fps_exit(void) {}
 #endif

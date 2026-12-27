@@ -376,7 +376,8 @@ static const int kAfSteps[] = { 1, 2, 4, 8, 16 };
 static const float kRcasSteps[] = { 0.0f, 0.25f, 0.35f, 0.50f, 0.75f, 1.0f };
 static const float kLodSteps[] = { -0.50f, -0.25f, 0.0f, 0.25f };
 static const int kBrightnessSteps[] = { 70, 80, 90, 100, 110, 120, 130 };
-static const int kRtHeightSteps[] = { 480, 540, 720, 1080 };
+static const int kRtHeightHandheldSteps[] = { 480, 540, 720 };
+static const int kRtHeightDockedSteps[] = { 540, 720, 1080 };
 static const int kGpuSteps[] = { 307, 384, 460 };
 
 static int mod_menu_is_es(void)
@@ -415,9 +416,9 @@ static int mod_menu_is_es(void)
     return s_cached;
 }
 
-static const char *kTabNamesEs[3] = { "MODS", "VIDEO", "SISTEMA" };
-static const char *kTabNamesEn[3] = { "MODS", "VIDEO", "SYSTEM" };
-static const int kTabCounts[3] = { 3, 8, 5 };
+static const char *kTabNamesEs[3] = { "CHEATS", "VIDEO", "SISTEMA" };
+static const char *kTabNamesEn[3] = { "CHEATS", "VIDEO", "SYSTEM" };
+static const int kTabCounts[3] = { 4, 9, 5 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -570,18 +571,29 @@ static void save_config(void)
 static void activate_option(int tab, int row, int dir)
 {
     int persist = 1;
-    if (tab == 0) { /* MODS */
+    if (tab == 0) { /* CHEATS / MODS */
         switch (row) {
         case 0:
             s_unlock_cfg = !s_unlock_cfg;
-            show_toast(mod_menu_is_es()
-                ? "Reinicia el juego para aplicar."
-                : "Restart the game to apply.", 3000);
+            defjam_unlock_ram_set_enabled(s_unlock_cfg);
+            if (!s_unlock_cfg) {
+                show_toast(mod_menu_is_es()
+                    ? "Sandbox RAM sigue activo hasta reiniciar."
+                    : "RAM sandbox stays active until restart.", 3000);
+            } else {
+                show_toast(mod_menu_is_es()
+                    ? "Desbloqueado en RAM (tu save SD esta seguro)."
+                    : "Unlocked in RAM (your SD save is safe).", 3000);
+            }
             break;
         case 1:
-            song_cursor_set_enabled(!song_cursor_get_enabled());
+            defjam_dev_debug_set_enabled(!defjam_dev_debug_is_enabled());
+            persist = 0;
             break;
         case 2:
+            song_cursor_set_enabled(!song_cursor_get_enabled());
+            break;
+        case 3:
             s_skip_intro_cfg = !s_skip_intro_cfg;
             setenv("DEFJAM_SKIP_INTRO", s_skip_intro_cfg ? "1" : "0", 1);
             break;
@@ -604,21 +616,24 @@ static void activate_option(int tab, int row, int dir)
             nv2a_dk_set_brightness(step_int(nv2a_dk_get_brightness(), kBrightnessSteps, 7, dir));
             break;
         case 5:
-            if (is_docked_mode())
-                s_rt_h_docked_cfg = step_int(s_rt_h_docked_cfg, kRtHeightSteps, 4, dir);
-            else
-                s_rt_h_handheld_cfg = step_int(s_rt_h_handheld_cfg, kRtHeightSteps, 4, dir);
+            s_rt_h_handheld_cfg = step_int(s_rt_h_handheld_cfg, kRtHeightHandheldSteps, 3, dir);
             show_toast(mod_menu_is_es()
-                ? "Reinicia el juego para aplicar la resolucion."
-                : "Restart the game to apply resolution.", 3000);
+                ? "Reinicia para aplicar resolucion Portatil."
+                : "Restart to apply Handheld resolution.", 3000);
             break;
         case 6:
+            s_rt_h_docked_cfg = step_int(s_rt_h_docked_cfg, kRtHeightDockedSteps, 3, dir);
+            show_toast(mod_menu_is_es()
+                ? "Reinicia para aplicar resolucion Docked."
+                : "Restart to apply Docked resolution.", 3000);
+            break;
+        case 7:
             s_ws_cfg = !s_ws_cfg;
             show_toast(mod_menu_is_es()
                 ? "Reinicia el juego para aplicar."
                 : "Restart the game to apply.", 3000);
             break;
-        case 7: {
+        case 8: {
             int next_fs = (nv2a_dk_get_frameskip() + dir + 3) % 3;
             nv2a_dk_set_frameskip(next_fs);
             break;
@@ -671,20 +686,25 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
         switch (row) {
         case 0: {
             int on = s_unlock_cfg;
-            *label = es ? "Desbloquear todo" : "Unlock All";
-            if (s_unlock_cfg != s_boot_unlock_cfg)
-                snprintf(val, val_cap, "%s *", on ? "ON" : "OFF");
-            else
-                snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
+            *label = es ? "Desbloquear Todo + 10k Pts" : "Unlock All + 10k Pts (RAM)";
+            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
             *desc = es
-                ? "Desbloquea los 74 luchadores, escenarios y 10.000 pts solo en RAM. "
-                  "No toca tu partida en la SD (* requiere reiniciar)."
-                : "Unlocks all 74 fighters, venues and 10,000 pts in RAM only. "
-                  "Does not modify your SD save (* restart required).";
+                ? "Desbloquea los 74 luchadores, escenarios y 10.000 pts solo en RAM (en vivo). No toca tu save SD."
+                : "Unlocks all 74 fighters, venues and 10,000 pts in RAM only (live). Never modifies your SD save.";
             *is_on = on;
             break;
         }
         case 1: {
+            int on = defjam_dev_debug_is_enabled();
+            *label = es ? "Debug / Info de Combate" : "In-Fight Debug Labels";
+            snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
+            *desc = es
+                ? "Muestra etiquetas internas de depuracion de combate del motor retail. Aplicado en vivo."
+                : "Shows retail engine in-fight debug labels on screen. Applied live.";
+            *is_on = on;
+            break;
+        }
+        case 2: {
             int on = song_cursor_get_enabled();
             *label = es ? "Atajos de Canciones (R3 + D-Pad)" : "Song Shortcuts (R3 + D-Pad)";
             snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
@@ -694,7 +714,7 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             *is_on = on;
             break;
         }
-        case 2: {
+        case 3: {
             int on = s_skip_intro_cfg;
             *label = es ? "Saltar Intros al Iniciar" : "Skip Intro Movies";
             snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
@@ -756,21 +776,28 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             break;
         }
         case 5: {
-            int docked = is_docked_mode();
-            int cur_rt = docked ? s_rt_h_docked_cfg : s_rt_h_handheld_cfg;
-            *label = docked
-                ? (es ? "Escala Docked" : "Docked Resolution")
-                : (es ? "Escala Portátil" : "Handheld Resolution");
-            if (cur_rt != s_boot_rt_h_cfg)
-                snprintf(val, val_cap, "%dp *", cur_rt);
+            *label = es ? "Resolución Portátil" : "Handheld Resolution";
+            if (!is_docked_mode() && s_rt_h_handheld_cfg != s_boot_rt_h_cfg)
+                snprintf(val, val_cap, "%dp *", s_rt_h_handheld_cfg);
             else
-                snprintf(val, val_cap, "%dp", cur_rt);
+                snprintf(val, val_cap, "%dp", s_rt_h_handheld_cfg);
             *desc = es
-                ? "Altura interna Deko3D separada para Portátil y Docked (* requiere reiniciar)."
-                : "Separate Deko3D internal render height for Handheld/Docked (* restart required).";
+                ? "Resolución interna Deko3D en modo Portátil (480p / 540p / 720p)."
+                : "Internal Deko3D render resolution in Handheld mode (480p / 540p / 720p).";
             break;
         }
         case 6: {
+            *label = es ? "Resolución Docked" : "Docked Resolution";
+            if (is_docked_mode() && s_rt_h_docked_cfg != s_boot_rt_h_cfg)
+                snprintf(val, val_cap, "%dp *", s_rt_h_docked_cfg);
+            else
+                snprintf(val, val_cap, "%dp", s_rt_h_docked_cfg);
+            *desc = es
+                ? "Resolución interna Deko3D en modo Docked (540p / 720p / 1080p nativo)."
+                : "Internal Deko3D render resolution in Docked mode (540p / 720p / native 1080p).";
+            break;
+        }
+        case 7: {
             int on = s_ws_cfg;
             *label = "Widescreen 16:9";
             if (s_ws_cfg != s_boot_ws_cfg)
@@ -783,13 +810,13 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
             *is_on = on;
             break;
         }
-        case 7: {
+        case 8: {
             int fs = nv2a_dk_get_frameskip();
             *label = "Frameskip";
-            snprintf(val, val_cap, "%s", fs == 0 ? "OFF" : (fs == 1 ? "AUTO" : "30 FPS"));
+            snprintf(val, val_cap, "%s", fs == 0 ? "OFF (60)" : (fs == 1 ? "AUTO" : "30 FPS"));
             *desc = es
-                ? "Salta pases de post-procesado y presentacion para mayor fluidez en escenas pesadas. Aplicado en vivo."
-                : "Skips post-processing and present passes for smoother performance in heavy scenes. Applied live.";
+                ? "Salta pases de post-procesado y presentacion para 30 FPS estables sin OC. Aplicado en vivo."
+                : "Skips post-processing and present passes for stable 30 FPS on stock clocks. Applied live.";
             *is_on = (fs > 0);
             break;
         }
@@ -950,7 +977,7 @@ static void render_menu(void)
     const char *const *tab_names = es ? kTabNamesEs : kTabNamesEn;
 
     draw_text(px + 20, py + 436, 12, rgba(65, 58, 48, 255),
-              es ? "Mantener (-) 1s: Abrir/Cerrar" : "Hold (-) 1s: Open/Close");
+              es ? "L3 + R3: Abrir / Cerrar" : "L3 + R3: Open / Close");
 
     /* 4. Right settings panel */
     const int rx = 286, ry = 28, rw = MOD_MENU_W - rx - 28, rh = 484;
@@ -975,9 +1002,9 @@ static void render_menu(void)
     /* Option rows */
     int count = kTabCounts[s_tab];
     const int row_x = rx + 16, row_w = rw - 32;
-    const int row_h = (count > 7) ? 39 : ((count > 6) ? 44 : 50);
-    const int row_gap = (count > 7) ? 5 : ((count > 6) ? 7 : 9);
-    const int pill_h = (count > 7) ? 26 : ((count > 6) ? 28 : (row_h - 20));
+    const int row_h = (count > 8) ? 34 : ((count > 7) ? 39 : ((count > 6) ? 44 : 50));
+    const int row_gap = (count > 8) ? 4 : ((count > 7) ? 5 : ((count > 6) ? 7 : 9));
+    const int pill_h = (count > 8) ? 24 : ((count > 7) ? 26 : ((count > 6) ? 28 : (row_h - 20)));
     const int rows_y0 = tab_y + tab_h + 18;
     const char *sel_label = "";
     const char *sel_desc = "";
@@ -1129,14 +1156,14 @@ void defjam_mod_menu_update(uint64_t buttons, int32_t lx, int32_t ly)
 {
 #ifdef __SWITCH__
     uint64_t now = menu_now_ms();
-    if (s_swallow_close_btn && !(buttons & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_Minus)))
+    if (s_swallow_close_btn && !(buttons & (HidNpadButton_A | HidNpadButton_B | HidNpadButton_StickL | HidNpadButton_StickR)))
         s_swallow_close_btn = 0;
-    int minus_down = ((buttons & HidNpadButton_Minus) != 0);
-    if (minus_down) {
-        if (s_minus_hold_start_ms == 0) {
-            s_minus_hold_start_ms = now;
-            s_minus_fired = 0;
-        } else if (!s_minus_fired && (now - s_minus_hold_start_ms >= 1000ull)) {
+
+    /* Toggle Mod Menu with L3 + R3 (matching heronemesis-nx standard). */
+    const uint64_t toggle_combo = HidNpadButton_StickL | HidNpadButton_StickR;
+    int combo_down = ((buttons & toggle_combo) == toggle_combo);
+    if (combo_down) {
+        if (!s_minus_fired) {
             s_minus_fired = 1;
             if (s_open && !s_confirm_restart && needs_restart()) {
                 s_confirm_restart = 1;
@@ -1151,7 +1178,7 @@ void defjam_mod_menu_update(uint64_t buttons, int32_t lx, int32_t ly)
                 s_swallow_close_btn = 1;
             s_dirty = 1;
             s_prev_btns = buttons;
-            fprintf(stderr, "[MODMENU] %s\n", s_open ? "OPEN" : "CLOSE");
+            fprintf(stderr, "[MODMENU] %s (L3+R3)\n", s_open ? "OPEN" : "CLOSE");
             return;
         }
     } else {

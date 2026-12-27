@@ -303,8 +303,8 @@ static int         s_frameskip = 2; /* 0 = OFF (60 FPS), 1 = AUTO, 2 = 30 FPS (S
 static int         s_fs_counter = 0;
 static int         s_fs_consecutive = 0;
 static uint64_t    s_fs_last_tick = 0;
-__attribute__((weak)) void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh) {
-    (void)rw; (void)rh; (void)ow; (void)oh;
+__attribute__((weak)) void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh, uint8_t tf) {
+    (void)rw; (void)rh; (void)ow; (void)oh; (void)tf;
 }
 static inline int post_pass_active(void) {
     return s_rcas_ready && (s_rcas_strength > 0.001f || s_oled_boost != 0 || s_brightness != 100);
@@ -5390,7 +5390,8 @@ static void dk_present_mod_menu_frame(int frozen_rt, int frozen_wide, int frozen
     if (!dkQueueIsInErrorState(s_queue)) {
         dkQueuePresentImage(s_queue, s_swapchain, fb);
         salty_fps_tick((uint16_t)(frozen_rt >= 0 ? s_rts[frozen_rt].w : 1280),
-                       (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H);
+                       (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H,
+                       (uint8_t)(s_frameskip == 2 ? 30 : 60));
         s_slot_in_flight[s_cur_slot] = 1;
         s_cur_slot = (s_cur_slot + 1) % DK_NUM_SLOTS;
     }
@@ -5890,7 +5891,8 @@ static void dk_flip(void)
     }
     dkQueuePresentImage(s_queue, s_swapchain, fb);
     salty_fps_tick((uint16_t)(s_last_rt >= 0 ? s_rts[s_last_rt].w : 1280),
-                   (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H);
+                   (uint16_t)s_rt_target_h, (uint16_t)DK_SCREEN_W, (uint16_t)DK_SCREEN_H,
+                   (uint8_t)(s_frameskip == 2 ? 30 : 60));
     s_diag_t_pres += (armGetSystemTick() - _pr0);
     if (diag) {
         int err = (int)dkQueueIsInErrorState(s_queue);
