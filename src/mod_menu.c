@@ -98,7 +98,7 @@ static int s_unlock_cfg = 0;
 static int s_ws_cfg = 1;
 static int s_skip_intro_cfg = 0;
 static int s_rt_h_handheld_cfg = 480;
-static int s_rt_h_docked_cfg = 540;
+static int s_rt_h_docked_cfg = 1080;
 static int s_boot_rt_h_cfg = 480;
 
 static int is_docked_mode(void)
@@ -376,7 +376,7 @@ static const int kAfSteps[] = { 1, 2, 4, 8, 16 };
 static const float kRcasSteps[] = { 0.0f, 0.25f, 0.35f, 0.50f, 0.75f, 1.0f };
 static const float kLodSteps[] = { -0.50f, -0.25f, 0.0f, 0.25f };
 static const int kBrightnessSteps[] = { 70, 80, 90, 100, 110, 120, 130 };
-static const int kRtHeightSteps[] = { 480, 540, 720 };
+static const int kRtHeightSteps[] = { 480, 540, 720, 1080 };
 static const int kGpuSteps[] = { 307, 384, 460 };
 
 static int mod_menu_is_es(void)
@@ -443,9 +443,9 @@ static float step_float(float cur, const float *arr, int n, int dir)
 
 void defjam_mod_menu_load_config(void)
 {
-    /* Automatic Portátil (480p) / Docked (540p) + SMAA 0.10 (optimized early-stencil + zero-copy) */
+    /* Automatic Portátil (480p) / Docked (1080p) + SMAA 0.10 (optimized early-stencil + zero-copy) */
     s_rt_h_handheld_cfg = 480;
-    s_rt_h_docked_cfg = 540;
+    s_rt_h_docked_cfg = 1080;
     setenv("DEFJAM_SMAA", "1", 0);
 
     FILE *f = fopen(CFG_PATH, "r");
@@ -490,10 +490,10 @@ void defjam_mod_menu_load_config(void)
             setenv("DEFJAM_FRAMESKIP", val, 1);
         } else if (strcmp(line, "rt_height_handheld") == 0) {
             int h = atoi(val);
-            if (h == 480 || h == 540 || h == 720) s_rt_h_handheld_cfg = h;
+            if (h == 480 || h == 540 || h == 720 || h == 1080) s_rt_h_handheld_cfg = h;
         } else if (strcmp(line, "rt_height_docked") == 0) {
             int h = atoi(val);
-            if (h == 480 || h == 540 || h == 720) s_rt_h_docked_cfg = h;
+            if (h == 480 || h == 540 || h == 720 || h == 1080) s_rt_h_docked_cfg = h;
         } else if (strcmp(line, "widescreen") == 0) {
             s_ws_cfg = (strcmp(val, "0") != 0) ? 1 : 0;
             setenv("RECOMP_WIDESCREEN", s_ws_cfg ? "1" : "0", 1);
@@ -605,9 +605,9 @@ static void activate_option(int tab, int row, int dir)
             break;
         case 5:
             if (is_docked_mode())
-                s_rt_h_docked_cfg = step_int(s_rt_h_docked_cfg, kRtHeightSteps, 3, dir);
+                s_rt_h_docked_cfg = step_int(s_rt_h_docked_cfg, kRtHeightSteps, 4, dir);
             else
-                s_rt_h_handheld_cfg = step_int(s_rt_h_handheld_cfg, kRtHeightSteps, 3, dir);
+                s_rt_h_handheld_cfg = step_int(s_rt_h_handheld_cfg, kRtHeightSteps, 4, dir);
             show_toast(mod_menu_is_es()
                 ? "Reinicia el juego para aplicar la resolucion."
                 : "Restart the game to apply resolution.", 3000);

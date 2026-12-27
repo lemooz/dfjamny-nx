@@ -45,8 +45,10 @@ extern int xbox_video_widescreen(void);
 /* ── Memory & Cache Budgets ───────────────────────────────────────── */
 #define DK_NUM_SLOTS       3
 #define DK_NUM_FB          3
-#define DK_SCREEN_W        1280
-#define DK_SCREEN_H        720
+static uint32_t s_screen_w = 1280u;
+static uint32_t s_screen_h = 720u;
+#define DK_SCREEN_W        s_screen_w
+#define DK_SCREEN_H        s_screen_h
 #define DK_CODE_POOL_SZ    (16u * 1024u * 1024u)
 #define DK_DATA_POOL_SZ    (384u * 1024u * 1024u)
 #define DK_DATA_SLOT_SZ    ((DK_DATA_POOL_SZ / DK_NUM_SLOTS) & ~(DK_MEMBLOCK_ALIGNMENT - 1u))
@@ -297,7 +299,7 @@ static float       s_rcas_strength = 0.35f;
 static float       s_rcas_con = 0.406126f;
 static int         s_oled_boost = 0;
 static int         s_brightness = 100;
-static int         s_frameskip = 0; /* 0 = OFF, 1 = AUTO, 2 = SKIP 1 (30 FPS) */
+static int         s_frameskip = 2; /* 0 = OFF (60 FPS), 1 = AUTO, 2 = 30 FPS (Skip 1 + hw VSync 2) */
 static int         s_fs_counter = 0;
 static int         s_fs_consecutive = 0;
 static uint64_t    s_fs_last_tick = 0;
@@ -2349,6 +2351,16 @@ static int dk_init(void)
         }
     }
 
+    /* Native output resolution: 1920x1080 in Docked mode, 1280x720 in Handheld mode. */
+    if (appletGetOperationMode() == AppletOperationMode_Console) {
+        s_screen_w = 1920u;
+        s_screen_h = 1080u;
+    } else {
+        s_screen_w = 1280u;
+        s_screen_h = 720u;
+    }
+    nwindowSetDimensions(nwindowGetDefault(), s_screen_w, s_screen_h);
+
     /* Swapchain (dedicated GpuCached|Image memblock per deko3d requirements) */
     DkImageLayoutMaker ilm;
     dkImageLayoutMakerDefaults(&ilm, s_dev);
@@ -2373,6 +2385,8 @@ static int dk_init(void)
     DkSwapchainMaker scm;
     dkSwapchainMakerDefaults(&scm, s_dev, nwindowGetDefault(), fb_ptrs, DK_NUM_FB);
     s_swapchain = dkSwapchainCreate(&scm);
+    fprintf(stderr, "[nv2a_dk] swapchain: %ux%u frameskip=%d\n",
+            DK_SCREEN_W, DK_SCREEN_H, s_frameskip);
     if (!s_swapchain) {
         fprintf(stderr, "[nv2a_dk] dkSwapchainCreate failed\n");
         s_failed = 1;
@@ -2746,6 +2760,8 @@ static int rt_get(uint32_t color_va, uint32_t zeta_va, uint32_t req_w, uint32_t 
         uint32_t sh = (uint32_t)((float)h * s_rt_scale_y + 0.5f);
         sh = (sh + 1u) & ~1u;
         h = sh;
+        if (s_rt_target_h >= 1080u && w == 1280u)
+            w = 1920u;
     }
     if (w > 1920) w = 1920;
     if (h > 1080) h = 1080;

@@ -148,11 +148,12 @@ if(NINTENDO_SWITCH)
     # The release lives here, not in the cache: a cached default stays at
     # whatever the build directory was first configured with.
     # -DDEFJAM_SWITCH_VERSION_OVERRIDE=x sets another one.
-    set(DEFJAM_SWITCH_VERSION "1.0.2")
+    set(DEFJAM_SWITCH_VERSION "1.0.3")
     if(DEFJAM_SWITCH_VERSION_OVERRIDE)
         set(DEFJAM_SWITCH_VERSION "${DEFJAM_SWITCH_VERSION_OVERRIDE}")
     endif()
-    target_compile_definitions(${PROJECT_NAME} PRIVATE DEFJAM_PORT_VERSION="${DEFJAM_SWITCH_VERSION}")
+    set_source_files_properties(src/updater.cpp PROPERTIES
+        COMPILE_DEFINITIONS "DEFJAM_PORT_VERSION=\"${DEFJAM_SWITCH_VERSION}\"")
     set(DEFJAM_SWITCH_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.jpg" CACHE FILEPATH
         "256x256 JPEG icon (libnx default when empty)")
 
