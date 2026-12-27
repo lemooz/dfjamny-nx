@@ -69,6 +69,7 @@ set(GAME_SOURCES
     src/subtitles.c
     src/pc_speech_subs.c
     src/fighter_portraits.c
+    src/button_icons.c
     src/unlock_ram.c
     src/mod_menu.c
     src/salty_fps.cpp
@@ -148,7 +149,7 @@ if(NINTENDO_SWITCH)
     # The release lives here, not in the cache: a cached default stays at
     # whatever the build directory was first configured with.
     # -DDEFJAM_SWITCH_VERSION_OVERRIDE=x sets another one.
-    set(DEFJAM_SWITCH_VERSION "1.0.4")
+    set(DEFJAM_SWITCH_VERSION "1.0.5")
     if(DEFJAM_SWITCH_VERSION_OVERRIDE)
         set(DEFJAM_SWITCH_VERSION "${DEFJAM_SWITCH_VERSION_OVERRIDE}")
     endif()

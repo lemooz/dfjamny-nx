@@ -444,6 +444,15 @@ int   nv2a_dk_get_rt_height(void) { return (int)s_rt_target_h; }
 __attribute__((weak)) int defjam_portrait_lookup(uint32_t edge, const uint8_t *indices,
                                                  const uint8_t *palette, uint8_t *out_rgba)
 { (void)edge; (void)indices; (void)palette; (void)out_rgba; return 0; }
+
+/* ── Runtime Visual Button Icons (Swap A/B, X/Y + Switch L/R) ─────── */
+__attribute__((weak)) void defjam_button_icons_init(const char *game_root) { (void)game_root; }
+__attribute__((weak)) uint32_t defjam_button_icons_generation(void) { return 0; }
+__attribute__((weak)) const uint8_t *defjam_button_icons_lookup(uint32_t color,
+                                                                const uint8_t *raw_data,
+                                                                const uint8_t *pal_bgra)
+{ (void)color; (void)raw_data; (void)pal_bgra; return NULL; }
+static uint32_t s_btn_icons_gen = 0xFFFFFFFFu;
 extern int  xbox_ContiguousIsPhysical(uint32_t phys);
 extern void nv2a_pb_wait_idle(void);
 static pthread_mutex_t s_port_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2416,6 +2425,8 @@ static int dk_init(void)
     /* Init XRTEX01 HD texture pack loader */
     memset(s_wide_ht, -1, sizeof s_wide_ht);
     nv2a_hdtex_init("sdmc:/switch/defjamx_re/mods");
+    defjam_button_icons_init("sdmc:/switch/defjamx_re/game");
+    s_btn_icons_gen = defjam_button_icons_generation();
 
     /* Compile present + fixed-function vertex shaders */
     uint8_t *dksh = NULL; size_t sz = 0;
@@ -3313,6 +3324,22 @@ static uint32_t tex_get(uint32_t va, uint32_t pal_va, uint32_t pal_reg,
     if (!va || !w || !h || w > 4096 || h > 4096)
         return 0;
 
+    /* Live button-swap invalidation: when user toggles Swap A/B or X/Y in the
+     * Mod Menu, evict cached 32x32 textures so icons flip visually on the next frame. */
+    {
+        uint32_t cur_btn_gen = defjam_button_icons_generation();
+        if (cur_btn_gen != s_btn_icons_gen) {
+            s_btn_icons_gen = cur_btn_gen;
+            for (int i = 0; i < DK_MAX_TEX; i++) {
+                if (s_tex_cache[i].used && s_tex_cache[i].w == 32u && s_tex_cache[i].h == 32u) {
+                    tex_ht_remove(i);
+                    s_tex_cache[i].used = 0;
+                }
+            }
+            s_st_tex_valid = 0;
+        }
+    }
+
     int reuse_slot = tex_ht_find(va, pal_va, color, w, h, pitch);
     if (reuse_slot >= 0) {
         TexEntry *t = &s_tex_cache[reuse_slot];
@@ -3375,6 +3402,19 @@ static uint32_t tex_get(uint32_t va, uint32_t pal_va, uint32_t pal_reg,
     const Nv2aHdWideInfo *wide_info = NULL;
     const char *defer_hd_path = NULL;
     int is_hd = 0;
+
+    /* Check runtime visual button icon swap (A<->B, X<->Y) & Switch L/R badges. */
+    if (!is_hd && w == 32u && h == 32u && (color == 0x0Fu || color == 0x0Eu || color == 0x0Bu)) {
+        const uint8_t *pal_ptr = (color == 0x0Bu && pal_va && (pal_reg & ~0x3Fu)) ? (mem + pal_va) : NULL;
+        const uint8_t *btn_rgba = defjam_button_icons_lookup(color, mem + va, pal_ptr);
+        if (btn_rgba) {
+            is_hd = 1;
+            up_w = 32u; up_h = 32u; up_mips = 1;
+            dkfmt = DkImageFormat_RGBA8_Unorm;
+            up_ptr = btn_rgba;
+            up_sz = 32u * 32u * 4u;
+        }
+    }
 
     /* Check HD Story portrait cache (384x384 / 96x96) for paletted portraits. */
     if (color == 0x0B && pal_va && (w == 128u || w == 32u) && w == h && (pal_reg & ~0x3Fu)) {
