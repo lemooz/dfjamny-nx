@@ -1382,3 +1382,142 @@ void sub_00018640(void)
     }
     sub_00018640_gen();
 }
+
+/* ── Suppress all in-game save / autosave popups when Unlock-in-RAM is active ── */
+extern void sub_00144F20(void); /* Flash/UI command dispatcher */
+
+static void mc_skip_save_popup(void)
+{
+    MEM8(0x0039FCE8u) = 0; /* mAutosave = 0 */
+
+    uint32_t saved_eax = g_eax, saved_ecx = g_ecx, saved_edx = g_edx;
+    uint32_t saved_ebx = g_ebx, saved_esi = g_esi, saved_edi = g_edi;
+    uint32_t saved_esp = g_esp;
+
+    /* Same completion signal sub_000D16F0 sends when no popup is opened. */
+    g_esp -= 4; MEM32(g_esp) = 0;
+    g_esp -= 4; MEM32(g_esp) = 0;
+    g_esp -= 4; MEM32(g_esp) = 0;
+    g_esp -= 4; MEM32(g_esp) = 0x002B0B60u; /* "_level0._root.MCOPComplete" */
+    g_esp -= 4; MEM32(g_esp) = 0;           /* dummy return address */
+    sub_00144F20();
+
+    g_esp = saved_esp;
+    g_eax = saved_eax; g_ecx = saved_ecx; g_edx = saved_edx;
+    g_ebx = saved_ebx; g_esi = saved_esi; g_edi = saved_edi;
+
+    g_esp += 4; /* pop caller return address (cdecl, 0 params) */
+}
+
+static void mc_call_cdecl0(void (*fn)(void))
+{
+    uint32_t saved_eax = g_eax, saved_ecx = g_ecx, saved_edx = g_edx;
+    uint32_t saved_ebx = g_ebx, saved_esi = g_esi, saved_edi = g_edi;
+    uint32_t saved_esp = g_esp;
+
+    g_esp -= 4; MEM32(g_esp) = 0; /* dummy return address */
+    fn();
+
+    g_esp = saved_esp;
+    g_eax = saved_eax; g_ecx = saved_ecx; g_edx = saved_edx;
+    g_ebx = saved_ebx; g_esi = saved_esi; g_edi = saved_edi;
+    g_esp += 4; /* pop caller return address (cdecl) */
+}
+
+static void mc_call_cdecl1(void (*fn)(void), uint32_t arg0)
+{
+    uint32_t saved_eax = g_eax, saved_ecx = g_ecx, saved_edx = g_edx;
+    uint32_t saved_ebx = g_ebx, saved_esi = g_esi, saved_edi = g_edi;
+    uint32_t saved_esp = g_esp;
+
+    g_esp -= 4; MEM32(g_esp) = arg0;
+    g_esp -= 4; MEM32(g_esp) = 0; /* dummy return address */
+    fn();
+
+    g_esp = saved_esp;
+    g_eax = saved_eax; g_ecx = saved_ecx; g_edx = saved_edx;
+    g_ebx = saved_ebx; g_esi = saved_esi; g_edi = saved_edi;
+    g_esp += 4; /* pop caller return address (cdecl) */
+}
+
+extern void sub_000D1C30(void); /* AutosaveWarningCB / AutosaveFailedCB continuation */
+extern void sub_000D26C0(void); /* ConfirmSaveCB ("No") continuation */
+extern void sub_000D2980(void); /* AskAutosaveConfirmCB ("Yes, disable autosave") continuation */
+
+extern void sub_000D16F0_gen(void);
+void sub_000D16F0(void) /* AskAutosave */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        mc_skip_save_popup();
+        return;
+    }
+    sub_000D16F0_gen();
+}
+
+extern void sub_000D18C0_gen(void);
+void sub_000D18C0(void) /* AskAutosaveConfirm */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        /* Match MemCard.AskAutosaveConfirmCB (sub_000523D0) "confirm no autosave" */
+        mc_call_cdecl1(sub_000D2980, 0);
+        return;
+    }
+    sub_000D18C0_gen();
+}
+
+extern void sub_000D1990_gen(void);
+void sub_000D1990(void) /* AutosaveFailed (~MEMCARD_AUTOSVEOFF) */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        /* Match MemCard.AutosaveFailedCB (sub_00052410) "continue without autosave" */
+        mc_call_cdecl0(sub_000D1C30);
+        return;
+    }
+    sub_000D1990_gen();
+}
+
+extern void sub_000D1A60_gen(void);
+void sub_000D1A60(void) /* AutoSaveWarning */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        uint32_t arg0 = MEM32(g_esp + 4);
+        if (arg0 == 0 || arg0 == 0xBu) {
+            /* Match MemCard.AutosaveWarningCB (sub_00052450) -> sub_000D1C30()
+             * so the initial Options/Beatbox load scan still runs. */
+            mc_call_cdecl0(sub_000D1C30);
+            return;
+        }
+        mc_skip_save_popup();
+        return;
+    }
+    sub_000D1A60_gen();
+}
+
+extern void sub_000D1B60_gen(void);
+void sub_000D1B60(void) /* AutosaveFailed (~MEMCARD_MAXSAVES) */
+{
+    if (defjam_unlock_ram_is_tainted()) { mc_skip_save_popup(); return; }
+    sub_000D1B60_gen();
+}
+
+extern void sub_000D24D0_gen(void);
+void sub_000D24D0(void) /* ConfirmSave (MEMCARD_WISHTOSVE_XBOX) */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        /* Match MemCard.ConfirmSaveCB (sub_00052AB0) "No" */
+        mc_call_cdecl0(sub_000D26C0);
+        return;
+    }
+    sub_000D24D0_gen();
+}
+
+extern void sub_000D3390_gen(void);
+void sub_000D3390(void) /* ASFailedOption (~MEMCARD_AUTOSVEOFF) */
+{
+    if (defjam_unlock_ram_is_tainted()) {
+        MEM32(0x0039FD04u) = 0;
+        mc_skip_save_popup();
+        return;
+    }
+    sub_000D3390_gen();
+}

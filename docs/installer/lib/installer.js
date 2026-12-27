@@ -185,6 +185,7 @@ export function generateEnvTxt(config) {
     '',
     '# --- Troubleshooting ----------------------------------------------------------',
     fpsLog ? 'RECOMP_FPS_LOG=1' : '#RECOMP_FPS_LOG=1',
+    'RECOMP_QUIET=1',
     '#DEFJAM_NO_LOG=1',
     ''
   );

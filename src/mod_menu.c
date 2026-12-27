@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 
 #include "unlock_ram.h"
@@ -357,7 +358,44 @@ static const int kAfSteps[] = { 1, 2, 4, 8, 16 };
 static const float kRcasSteps[] = { 0.0f, 0.25f, 0.35f, 0.50f, 0.75f, 1.0f };
 static const float kLodSteps[] = { -0.50f, -0.25f, 0.0f, 0.25f };
 
-static const char *kTabNames[3] = { "MODS", "VIDEO", "SISTEMA" };
+static int mod_menu_is_es(void)
+{
+    static int s_cached = -1;
+    if (s_cached >= 0)
+        return s_cached;
+
+    const char *ov = getenv("DEFJAM_LANG");
+    if (ov && ov[0]) {
+        if (strcasecmp(ov, "es") == 0 || strcasecmp(ov, "es-419") == 0 ||
+            strcasecmp(ov, "spanish") == 0)
+            s_cached = 1;
+        else
+            s_cached = 0;
+        return s_cached;
+    }
+
+#ifdef __SWITCH__
+    {
+        SetLanguage sl = SetLanguage_ENUS;
+        u64 lcode = 0;
+        Result rc = setInitialize();
+        if (R_SUCCEEDED(rc)) {
+            if (R_SUCCEEDED(setGetSystemLanguage(&lcode)))
+                setMakeLanguage(lcode, &sl);
+            setExit();
+            s_cached = (sl == SetLanguage_ES || sl == SetLanguage_ES419) ? 1 : 0;
+            return s_cached;
+        }
+    }
+#endif
+
+    const char *active = getenv("DEFJAM_LANG_ACTIVE");
+    s_cached = (active && strcasecmp(active, "es") == 0) ? 1 : 0;
+    return s_cached;
+}
+
+static const char *kTabNamesEs[3] = { "MODS", "VIDEO", "SISTEMA" };
+static const char *kTabNamesEn[3] = { "MODS", "VIDEO", "SYSTEM" };
 static const int kTabCounts[3] = { 2, 5, 2 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
@@ -386,12 +424,15 @@ void defjam_mod_menu_load_config(void)
 {
     /* Automatic Portátil (480p) / Docked (540p) + SMAA 0.10 (optimized early-stencil + zero-copy) */
     setenv("DEFJAM_RT_HEIGHT", is_docked_mode() ? "540" : "480", 1);
-    setenv("DEFJAM_SMAA", "1", 1);
+    setenv("DEFJAM_SMAA", "1", 0);
 
     FILE *f = fopen(CFG_PATH, "r");
     if (!f) {
         const char *ws = getenv("RECOMP_WIDESCREEN");
         if (ws && *ws) s_ws_cfg = (*ws != '0') ? 1 : 0;
+        const char *ua = getenv("DEFJAM_UNLOCK_ALL");
+        if (!ua || !*ua) ua = getenv("RECOMP_UNLOCK_ALL");
+        if (ua && *ua) s_unlock_cfg = (strcmp(ua, "0") != 0) ? 1 : 0;
         s_boot_unlock_cfg = s_unlock_cfg;
         s_boot_ws_cfg = s_ws_cfg;
         return;
@@ -470,7 +511,9 @@ static void activate_option(int tab, int row, int dir)
         switch (row) {
         case 0:
             s_unlock_cfg = !s_unlock_cfg;
-            show_toast("Reinicia el juego para aplicar.", 3000);
+            show_toast(mod_menu_is_es()
+                ? "Reinicia el juego para aplicar."
+                : "Restart the game to apply.", 3000);
             break;
         case 1:
             song_cursor_set_enabled(!song_cursor_get_enabled());
@@ -492,7 +535,9 @@ static void activate_option(int tab, int row, int dir)
             break;
         case 4:
             s_ws_cfg = !s_ws_cfg;
-            show_toast("Reinicia el juego para aplicar.", 3000);
+            show_toast(mod_menu_is_es()
+                ? "Reinicia el juego para aplicar."
+                : "Restart the game to apply.", 3000);
             break;
         }
     } else if (tab == 2) { /* SISTEMA */
@@ -513,6 +558,7 @@ static void activate_option(int tab, int row, int dir)
 static void get_row_info(int tab, int row, const char **label, char *val, size_t val_cap,
                          const char **desc, int *is_on, int *is_action)
 {
+    int es = mod_menu_is_es();
     *is_on = 0;
     *is_action = 0;
     val[0] = '\0';
@@ -521,21 +567,26 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
         switch (row) {
         case 0: {
             int on = s_unlock_cfg;
-            *label = "Desbloquear todo";
+            *label = es ? "Desbloquear todo" : "Unlock All";
             if (s_unlock_cfg != s_boot_unlock_cfg)
                 snprintf(val, val_cap, "%s *", on ? "ON" : "OFF");
             else
                 snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = "Desbloquea los 74 luchadores, escenarios y 10.000 pts solo en RAM. "
-                    "No toca tu partida en la SD (* requiere reiniciar).";
+            *desc = es
+                ? "Desbloquea los 74 luchadores, escenarios y 10.000 pts solo en RAM. "
+                  "No toca tu partida en la SD (* requiere reiniciar)."
+                : "Unlocks all 74 fighters, venues and 10,000 pts in RAM only. "
+                  "Does not modify your SD save (* restart required).";
             *is_on = on;
             break;
         }
         case 1: {
             int on = song_cursor_get_enabled();
-            *label = "Atajos de Canciones (R3 + D-Pad)";
+            *label = es ? "Atajos de Canciones (R3 + D-Pad)" : "Song Shortcuts (R3 + D-Pad)";
             snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = "Permite saltar (R3+Der) o reiniciar (R3+Izq) la canción en menús y combates.";
+            *desc = es
+                ? "Permite saltar (R3+Der) o reiniciar (R3+Izq) la canción en menús y combates."
+                : "Skip (R3+Right) or restart (R3+Left) the current song in menus and fights.";
             *is_on = on;
             break;
         }
@@ -544,30 +595,38 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
         switch (row) {
         case 0: {
             int on = nv2a_dk_get_fps_overlay();
-            *label = "Contador FPS";
+            *label = es ? "Contador FPS" : "FPS Counter";
             snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = "Muestra FPS y milisegundos en la esquina superior (atajo: L+R+Abajo).";
+            *desc = es
+                ? "Muestra FPS y milisegundos en la esquina superior (atajo: L+R+Abajo)."
+                : "Shows FPS and frame time in the top corner (shortcut: L+R+Down).";
             *is_on = on;
             break;
         }
         case 1:
-            *label = "Filtro Anisotrópico (AF)";
+            *label = es ? "Filtro Anisotrópico (AF)" : "Anisotropic Filtering (AF)";
             snprintf(val, val_cap, "%dx", nv2a_dk_get_af());
-            *desc = "Mejora la nitidez de texturas en ángulos inclinados. Aplicado en vivo.";
+            *desc = es
+                ? "Mejora la nitidez de texturas en ángulos inclinados. Aplicado en vivo."
+                : "Improves texture sharpness at steep angles. Applied live.";
             break;
         case 2: {
             float rc = nv2a_dk_get_rcas();
-            *label = "Nitidez RCAS";
+            *label = es ? "Nitidez RCAS" : "RCAS Sharpness";
             if (rc <= 0.01f) snprintf(val, val_cap, "OFF");
             else snprintf(val, val_cap, "%.2f", rc);
-            *desc = "Filtro de enfoque AMD FidelityFX RCAS en el pase final.";
+            *desc = es
+                ? "Filtro de enfoque AMD FidelityFX RCAS en el pase final."
+                : "AMD FidelityFX RCAS sharpening filter on the final pass.";
             *is_on = (rc > 0.01f);
             break;
         }
         case 3:
             *label = "Mipmap LOD Bias";
             snprintf(val, val_cap, "%+.2f", nv2a_dk_get_lod_bias());
-            *desc = "Ajusta la nitidez de mipmaps. Valores negativos dan texturas más definidas.";
+            *desc = es
+                ? "Ajusta la nitidez de mipmaps. Valores negativos dan texturas más definidas."
+                : "Adjusts mipmap sharpness. Negative values produce crisper textures.";
             break;
         case 4: {
             int on = s_ws_cfg;
@@ -576,7 +635,9 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
                 snprintf(val, val_cap, "%s *", on ? "ON" : "OFF");
             else
                 snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = "Alterna entre pantalla panorámica 16:9 nativa y el formato 4:3 original (* requiere reiniciar).";
+            *desc = es
+                ? "Alterna entre pantalla panorámica 16:9 nativa y el formato 4:3 original (* requiere reiniciar)."
+                : "Switches between native 16:9 widescreen and original 4:3 aspect ratio (* restart required).";
             *is_on = on;
             break;
         }
@@ -585,17 +646,21 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
         switch (row) {
         case 0: {
             int on = xbox_nx_get_rumble();
-            *label = "Vibración (HD Rumble)";
+            *label = es ? "Vibración (HD Rumble)" : "Rumble (HD Rumble)";
             snprintf(val, val_cap, "%s", on ? "ON" : "OFF");
-            *desc = "Activa o desactiva la vibración de los Joy-Con / Pro Controller.";
+            *desc = es
+                ? "Activa o desactiva la vibración de los Joy-Con / Pro Controller."
+                : "Enables or disables Joy-Con / Pro Controller vibration.";
             *is_on = on;
             break;
         }
         case 1: {
             int nin = xbox_nx_get_nintendo_layout();
-            *label = "Disposición Botones";
+            *label = es ? "Disposición Botones" : "Button Layout";
             snprintf(val, val_cap, "%s", nin ? "Nintendo" : "Xbox");
-            *desc = "Nintendo usa las letras A/B/X/Y de la consola. Xbox intercambia A↔B y X↔Y.";
+            *desc = es
+                ? "Nintendo usa las letras A/B/X/Y de la consola. Xbox intercambia A↔B y X↔Y."
+                : "Nintendo matches the console A/B/X/Y labels. Xbox swaps A↔B and X↔Y.";
             break;
         }
         }
@@ -690,7 +755,11 @@ static void render_menu(void)
     stroke_rect(bx, by, bw_card, bh_card, 2, COL_GOLD_SOFT);
     fill_rect(bx, by, bw_card, 3, COL_GOLD);
 
-    draw_text(px + 20, py + 436, 12, rgba(65, 58, 48, 255), "Mantener (-) 1s: Abrir/Cerrar");
+    int es = mod_menu_is_es();
+    const char *const *tab_names = es ? kTabNamesEs : kTabNamesEn;
+
+    draw_text(px + 20, py + 436, 12, rgba(65, 58, 48, 255),
+              es ? "Mantener (-) 1s: Abrir/Cerrar" : "Hold (-) 1s: Open/Close");
 
     /* 4. Right settings panel */
     const int rx = 286, ry = 28, rw = MOD_MENU_W - rx - 28, rh = 484;
@@ -707,9 +776,9 @@ static void render_menu(void)
         stroke_rect(tx, tab_y, tab_w, tab_h, 1, active ? COL_GOLD : COL_PANEL_BDR);
         if (active)
             fill_rect(tx, tab_y, tab_w, 3, COL_GOLD);
-        int tw = measure_text(kTabNames[t], 17);
+        int tw = measure_text(tab_names[t], 17);
         draw_text(tx + (tab_w - tw) / 2, tab_y + 10, 17,
-                  active ? COL_TEXT : COL_TEXT_DIM, kTabNames[t]);
+                  active ? COL_TEXT : COL_TEXT_DIM, tab_names[t]);
     }
 
     /* Option rows */
@@ -759,7 +828,7 @@ static void render_menu(void)
     /* Draw description / toast wrapped inside the left poster card */
     uint64_t now = menu_now_ms();
     int is_toast = (s_toast[0] && now < s_toast_until_ms);
-    const char *box_title = is_toast ? "AVISO" : sel_label;
+    const char *box_title = is_toast ? (es ? "AVISO" : "NOTICE") : sel_label;
     const char *box_body  = is_toast ? s_toast : sel_desc;
     int max_w = bw_card - 24;
     int title_end_y = draw_wrapped_text(bx + 12, by + 11, max_w, by + 48, 12, 15,
@@ -772,14 +841,26 @@ static void render_menu(void)
     /* Footer controls hint */
     const int foot_y = ry + rh - 38;
     fill_rect(rx + 16, foot_y, rw - 32, 1, COL_PANEL_BDR);
-    draw_text(rx + 20, foot_y + 9, 13, COL_GOLD, "L/R");
-    draw_text(rx + 50, foot_y + 9, 13, COL_TEXT_MUTED, "Pestaña");
-    draw_text(rx + 124, foot_y + 9, 13, COL_GOLD, "↑↓");
-    draw_text(rx + 148, foot_y + 9, 13, COL_TEXT_MUTED, "Navegar");
-    draw_text(rx + 224, foot_y + 9, 13, COL_GOLD, "←→ / A");
-    draw_text(rx + 278, foot_y + 9, 13, COL_TEXT_MUTED, "Cambiar");
-    draw_text_right(rx + rw - 20, foot_y + 9, 13, COL_TEXT_MUTED, "Cerrar");
-    draw_text_right(rx + rw - 72, foot_y + 9, 13, COL_GOLD, "B");
+    {
+        const char *h_tab = es ? "Pestaña" : "Tab";
+        const char *h_nav = es ? "Navegar" : "Navigate";
+        const char *h_chg = es ? "Cambiar" : "Change";
+        const char *h_cls = es ? "Cerrar"  : "Close";
+        int hx = rx + 20;
+        draw_text(hx, foot_y + 9, 13, COL_GOLD, "L/R");
+        hx += measure_text("L/R", 13) + 6;
+        draw_text(hx, foot_y + 9, 13, COL_TEXT_MUTED, h_tab);
+        hx += measure_text(h_tab, 13) + 18;
+        draw_text(hx, foot_y + 9, 13, COL_GOLD, "↑↓");
+        hx += measure_text("↑↓", 13) + 6;
+        draw_text(hx, foot_y + 9, 13, COL_TEXT_MUTED, h_nav);
+        hx += measure_text(h_nav, 13) + 18;
+        draw_text(hx, foot_y + 9, 13, COL_GOLD, "←→ / A");
+        hx += measure_text("←→ / A", 13) + 6;
+        draw_text(hx, foot_y + 9, 13, COL_TEXT_MUTED, h_chg);
+        draw_text_right(rx + rw - 20, foot_y + 9, 13, COL_TEXT_MUTED, h_cls);
+        draw_text_right(rx + rw - 20 - measure_text(h_cls, 13) - 6, foot_y + 9, 13, COL_GOLD, "B");
+    }
 
     /* Restart confirmation modal when closing with pending restart-only changes */
     if (s_confirm_restart) {
@@ -791,12 +872,14 @@ static void render_menu(void)
         stroke_rect(cx, cy, cw, ch, 2, COL_GOLD);
         fill_rect(cx, cy, cw, 4, COL_GOLD);
 
-        const char *title = "REINICIAR JUEGO";
+        const char *title = es ? "REINICIAR JUEGO" : "RESTART GAME";
         int tw = measure_text(title, 20);
         draw_text(cx + (cw - tw) / 2, cy + 20, 20, COL_GOLD, title);
         fill_rect(cx + 28, cy + 52, cw - 56, 1, COL_GOLD_SOFT);
 
-        const char *msg = "Para aplicar estos cambios debes reiniciar el juego. ¿Reiniciar ahora?";
+        const char *msg = es
+            ? "Para aplicar estos cambios debes reiniciar el juego. ¿Reiniciar ahora?"
+            : "Restart the game to apply these changes. Restart now?";
         int mw = measure_text(msg, 15);
         if (mw <= cw - 48) {
             draw_text(cx + (cw - mw) / 2, cy + 72, 15, COL_TEXT, msg);
@@ -808,7 +891,7 @@ static void render_menu(void)
         const int by_btn = cy + 122;
         const int bx_yes = cx + (cw - (bw * 2 + bgap)) / 2;
         const int bx_no  = bx_yes + bw + bgap;
-        const char *labels[2] = { "REINICIAR", "LUEGO" };
+        const char *labels[2] = { es ? "REINICIAR" : "RESTART", es ? "LUEGO" : "LATER" };
         const int xs[2] = { bx_yes, bx_no };
         for (int i = 0; i < 2; i++) {
             int sel = (s_confirm_sel == i);
@@ -820,7 +903,9 @@ static void render_menu(void)
                       sel ? COL_TEXT : COL_TEXT_DIM, labels[i]);
         }
 
-        const char *hint = "←→ Elegir    A Confirmar    B Cerrar";
+        const char *hint = es
+            ? "←→ Elegir    A Confirmar    B Cerrar"
+            : "←→ Select    A Confirm    B Close";
         int hw = measure_text(hint, 12);
         draw_text(cx + (cw - hw) / 2, cy + ch - 26, 12, COL_TEXT_MUTED, hint);
     }

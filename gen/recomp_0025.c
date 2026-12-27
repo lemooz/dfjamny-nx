@@ -873,7 +873,7 @@ loc_000D16D7: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D16F0(void)
+void sub_000D16F0_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_eax = recomp_leaf_ld_eax(); uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -1081,7 +1081,7 @@ loc_000D18B3: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D18C0(void)
+void sub_000D18C0_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -1172,7 +1172,7 @@ loc_000D1986: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D1990(void)
+void sub_000D1990_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -1263,7 +1263,7 @@ loc_000D1A56: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D1A60(void)
+void sub_000D1A60_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_eax = recomp_leaf_ld_eax(); uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -1384,7 +1384,7 @@ loc_000D1B54: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D1B60(void)
+void sub_000D1B60_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -2731,7 +2731,7 @@ loc_000D24B0: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D24D0(void)
+void sub_000D24D0_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_eax = recomp_leaf_ld_eax(); uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_edx = recomp_leaf_ld_edx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
@@ -5143,7 +5143,7 @@ loc_000D338E: ;
  * CC: cdecl, 0 params, returns int_or_void
  * Frame: fpo_leaf
  */
-void sub_000D3390(void)
+void sub_000D3390_gen(void)
 {
     RECOMP_PREEMPT();
     uint32_t g_eax = recomp_leaf_ld_eax(); uint32_t g_ecx = recomp_leaf_ld_ecx(); uint32_t g_esp = recomp_leaf_ld_esp(); /* registers in locals */
