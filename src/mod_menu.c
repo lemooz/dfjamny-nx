@@ -41,6 +41,8 @@ __attribute__((weak)) int   nv2a_dk_get_oled_boost(void) { return 0; }
 __attribute__((weak)) void  nv2a_dk_set_oled_boost(int on) { (void)on; }
 __attribute__((weak)) int   nv2a_dk_get_brightness(void) { return 100; }
 __attribute__((weak)) void  nv2a_dk_set_brightness(int pct) { (void)pct; }
+__attribute__((weak)) int   nv2a_dk_get_frameskip(void) { return 0; }
+__attribute__((weak)) void  nv2a_dk_set_frameskip(int mode) { (void)mode; }
 
 __attribute__((weak)) int   switch_nx_get_gpu_mhz(void) { return 307; }
 __attribute__((weak)) int   switch_nx_set_gpu_mhz(int mhz) { (void)mhz; return 0; }
@@ -415,7 +417,7 @@ static int mod_menu_is_es(void)
 
 static const char *kTabNamesEs[3] = { "MODS", "VIDEO", "SISTEMA" };
 static const char *kTabNamesEn[3] = { "MODS", "VIDEO", "SYSTEM" };
-static const int kTabCounts[3] = { 3, 7, 5 };
+static const int kTabCounts[3] = { 3, 8, 5 };
 
 static int step_int(int cur, const int *arr, int n, int dir)
 {
@@ -484,6 +486,8 @@ void defjam_mod_menu_load_config(void)
             setenv("DEFJAM_OLED_BOOST", val, 1);
         } else if (strcmp(line, "brightness") == 0) {
             setenv("DEFJAM_BRIGHTNESS", val, 1);
+        } else if (strcmp(line, "frameskip") == 0) {
+            setenv("DEFJAM_FRAMESKIP", val, 1);
         } else if (strcmp(line, "rt_height_handheld") == 0) {
             int h = atoi(val);
             if (h == 480 || h == 540 || h == 720) s_rt_h_handheld_cfg = h;
@@ -545,6 +549,7 @@ static void save_config(void)
     fprintf(f, "lod_bias=%.2f\n", nv2a_dk_get_lod_bias());
     fprintf(f, "oled_boost=%d\n", nv2a_dk_get_oled_boost());
     fprintf(f, "brightness=%d\n", nv2a_dk_get_brightness());
+    fprintf(f, "frameskip=%d\n", nv2a_dk_get_frameskip());
     fprintf(f, "rt_height_handheld=%d\n", s_rt_h_handheld_cfg);
     fprintf(f, "rt_height_docked=%d\n", s_rt_h_docked_cfg);
     fprintf(f, "widescreen=%d\n", s_ws_cfg);
@@ -613,6 +618,11 @@ static void activate_option(int tab, int row, int dir)
                 ? "Reinicia el juego para aplicar."
                 : "Restart the game to apply.", 3000);
             break;
+        case 7: {
+            int next_fs = (nv2a_dk_get_frameskip() + dir + 3) % 3;
+            nv2a_dk_set_frameskip(next_fs);
+            break;
+        }
         }
     } else if (tab == 2) { /* SISTEMA */
         switch (row) {
@@ -771,6 +781,16 @@ static void get_row_info(int tab, int row, const char **label, char *val, size_t
                 ? "Alterna entre pantalla panorámica 16:9 nativa y el formato 4:3 original (* requiere reiniciar)."
                 : "Switches between native 16:9 widescreen and original 4:3 aspect ratio (* restart required).";
             *is_on = on;
+            break;
+        }
+        case 7: {
+            int fs = nv2a_dk_get_frameskip();
+            *label = "Frameskip";
+            snprintf(val, val_cap, "%s", fs == 0 ? "OFF" : (fs == 1 ? "AUTO" : "30 FPS"));
+            *desc = es
+                ? "Salta pases de post-procesado y presentacion para mayor fluidez en escenas pesadas. Aplicado en vivo."
+                : "Skips post-processing and present passes for smoother performance in heavy scenes. Applied live.";
+            *is_on = (fs > 0);
             break;
         }
         }
@@ -955,9 +975,9 @@ static void render_menu(void)
     /* Option rows */
     int count = kTabCounts[s_tab];
     const int row_x = rx + 16, row_w = rw - 32;
-    const int row_h = (count > 6) ? 44 : 50;
-    const int row_gap = (count > 6) ? 7 : 9;
-    const int pill_h = (count > 6) ? 28 : (row_h - 20);
+    const int row_h = (count > 7) ? 39 : ((count > 6) ? 44 : 50);
+    const int row_gap = (count > 7) ? 5 : ((count > 6) ? 7 : 9);
+    const int pill_h = (count > 7) ? 26 : ((count > 6) ? 28 : (row_h - 20));
     const int rows_y0 = tab_y + tab_h + 18;
     const char *sel_label = "";
     const char *sel_desc = "";

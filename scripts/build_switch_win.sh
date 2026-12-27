@@ -18,6 +18,7 @@ echo "[build_switch_win] configuring in $BUILD (JOBS=$JOBS, LTO=${LTO:-0})..."
 env -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S "$REPO" -B "$BUILD" -G "Unix Makefiles" \
     -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/Switch.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_DEPENDS_USE_COMPILER=FALSE \
     -DDEFJAM_DEKO3D=ON \
     -DDEFJAM_VULKAN=OFF \
     -DDEFJAM_GEN_DIR="$GEN" \

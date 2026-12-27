@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <switch.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -23,7 +24,6 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #ifndef DEFJAM_PORT_VERSION
@@ -315,13 +315,15 @@ void RunUpdateCheck(bool manual) {
     if (g_running.exchange(true)) return;
     struct Guard { ~Guard() { g_running.store(false); } } guard;
 
-    if (R_FAILED(socketInitializeDefault())) {
-        fprintf(stderr, "[updater] socketInitializeDefault failed\n");
+    Result sock_rc = socketInitializeDefault();
+    bool own_socket = R_SUCCEEDED(sock_rc);
+    if (R_FAILED(sock_rc) && sock_rc != MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)) {
+        fprintf(stderr, "[updater] socketInitializeDefault failed (0x%X)\n", sock_rc);
         if (manual) SetBanner("Network unavailable on Switch.", 5);
         return;
     }
     if (R_FAILED(sslInitialize(2))) {
-        socketExit();
+        if (own_socket) socketExit();
         fprintf(stderr, "[updater] sslInitialize failed\n");
         if (manual) SetBanner("SSL service unavailable.", 5);
         return;
@@ -336,7 +338,7 @@ void RunUpdateCheck(bool manual) {
         fprintf(stderr, "[updater] GitHub release check returned no release (offline or none published)\n");
         if (manual) SetBanner("No response from GitHub (offline or no release).", 5);
         sslExit();
-        socketExit();
+        if (own_socket) socketExit();
         return;
     }
 
@@ -345,7 +347,7 @@ void RunUpdateCheck(bool manual) {
     if (!IsNewerVersion(tag, DEFJAM_PORT_VERSION)) {
         if (manual) SetBanner("Def Jam NX is up to date (v" DEFJAM_PORT_VERSION ").", 5);
         sslExit();
-        socketExit();
+        if (own_socket) socketExit();
         return;
     }
 
@@ -353,7 +355,7 @@ void RunUpdateCheck(bool manual) {
     if (nro_url.empty()) {
         SetBanner("New version " + tag + " available on GitHub!", 10);
         sslExit();
-        socketExit();
+        if (own_socket) socketExit();
         return;
     }
 
@@ -375,7 +377,7 @@ void RunUpdateCheck(bool manual) {
         std::remove(tmp_path.c_str());
         SetBanner("Failed to download update " + tag + ".", 8);
         sslExit();
-        socketExit();
+        if (own_socket) socketExit();
         return;
     }
 
@@ -396,17 +398,39 @@ void RunUpdateCheck(bool manual) {
     }
 
     sslExit();
-    socketExit();
+    if (own_socket) socketExit();
 }
 
 }  // namespace
 
+static void* UpdaterThreadEntry(void* arg) {
+    bool manual = (arg != nullptr);
+    if (!manual) {
+        /* Delay background check so early boot/Deko3D init runs completely undisturbed. */
+        svcSleepThread(3000000000ULL);
+    }
+    RunUpdateCheck(manual);
+    return nullptr;
+}
+
+static void LaunchUpdaterThread(bool manual) {
+    pthread_attr_t attr;
+    pthread_t th;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 256u * 1024u);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&th, &attr, UpdaterThreadEntry, manual ? (void*)1 : nullptr) != 0) {
+        fprintf(stderr, "[updater] pthread_create failed\n");
+    }
+    pthread_attr_destroy(&attr);
+}
+
 extern "C" void defjam_updater_start_async(void) {
-    std::thread([] { RunUpdateCheck(false); }).detach();
+    LaunchUpdaterThread(false);
 }
 
 extern "C" void defjam_updater_check_manual(void) {
-    std::thread([] { RunUpdateCheck(true); }).detach();
+    LaunchUpdaterThread(true);
 }
 
 extern "C" int defjam_updater_get_banner(char *buf, size_t cap) {

@@ -297,6 +297,10 @@ static float       s_rcas_strength = 0.35f;
 static float       s_rcas_con = 0.406126f;
 static int         s_oled_boost = 0;
 static int         s_brightness = 100;
+static int         s_frameskip = 0; /* 0 = OFF, 1 = AUTO, 2 = SKIP 1 (30 FPS) */
+static int         s_fs_counter = 0;
+static int         s_fs_consecutive = 0;
+static uint64_t    s_fs_last_tick = 0;
 __attribute__((weak)) void salty_fps_tick(uint16_t rw, uint16_t rh, uint16_t ow, uint16_t oh) {
     (void)rw; (void)rh; (void)ow; (void)oh;
 }
@@ -407,6 +411,13 @@ void  nv2a_dk_set_brightness(int pct) {
     if (pct < 70) pct = 70;
     if (pct > 130) pct = 130;
     s_brightness = pct;
+}
+int   nv2a_dk_get_frameskip(void) { return s_frameskip; }
+void  nv2a_dk_set_frameskip(int mode) {
+    if (mode < 0 || mode > 2) mode = 0;
+    s_frameskip = mode;
+    s_fs_counter = 0;
+    s_fs_consecutive = 0;
 }
 int   nv2a_dk_get_fxaa(void) { return s_fxaa_enabled; }
 void  nv2a_dk_set_fxaa(int on) { s_fxaa_enabled = on ? 1 : 0; }
@@ -2266,6 +2277,8 @@ static int dk_init(void)
         if (env_oled && *env_oled) s_oled_boost = (strcmp(env_oled, "0") != 0) ? 1 : 0;
         const char *env_br = getenv("DEFJAM_BRIGHTNESS");
         if (env_br && *env_br) nv2a_dk_set_brightness(atoi(env_br));
+        const char *env_fs = getenv("DEFJAM_FRAMESKIP");
+        if (env_fs && *env_fs) nv2a_dk_set_frameskip(atoi(env_fs));
         const char *env_fxaa = getenv("DEFJAM_FXAA");
         s_fxaa_enabled = (env_fxaa && *env_fxaa == '1') ? 1 : 0;
         const char *env_smaa = getenv("DEFJAM_SMAA");
@@ -2398,7 +2411,7 @@ static int dk_init(void)
     if (nv2a_dk_uam_get_or_compile(0xB1170002ULL, NV2A_UAM_FRAGMENT, s_blit_fs_src, &dksh, &sz)) {
         upload_shader_dksh(dksh, sz, &s_blit_fs, NULL); free(dksh);
     }
-    if (nv2a_dk_uam_get_or_compile(0xB117000CULL, NV2A_UAM_FRAGMENT, s_rcas_fs_src, &dksh, &sz)) {
+    if (nv2a_dk_uam_get_or_compile(0xB1170099ULL, NV2A_UAM_FRAGMENT, s_rcas_fs_src, &dksh, &sz)) {
         upload_shader_dksh(dksh, sz, &s_rcas_fs, NULL); free(dksh);
         s_rcas_ready = 1;
     }
@@ -5392,6 +5405,41 @@ static void dk_flip(void)
         fprintf(stderr, "[nv2a_dk][DIAG] flip enter frame=%llu draws=%llu last_rt=%d slot=%d ovl=%d\n",
                 (unsigned long long)s_frame, (unsigned long long)s_draws, s_last_rt, s_cur_slot, s_ovl_enabled);
         fflush(stderr);
+    }
+
+    /* Present Frameskip (OFF / AUTO / SKIP 1): skips swapchain acquire, SMAA,
+     * side-fill blur, post-pass, and present while keeping guest GPU state intact. */
+    {
+        uint64_t now_fs = armGetSystemTick();
+        uint64_t dt_ms = s_fs_last_tick ? (armTicksToNs(now_fs - s_fs_last_tick) / 1000000ull) : 0;
+        s_fs_last_tick = now_fs;
+        int do_skip = 0;
+        if (s_frameskip > 0 && s_frame > 30 && !defjam_mod_menu_is_open()) {
+            if (s_frameskip == 2) {
+                do_skip = ((s_fs_counter++ & 1) == 1);
+            } else if (s_frameskip == 1) {
+                if (dt_ms > 19 && s_fs_consecutive == 0)
+                    do_skip = 1;
+            }
+        }
+        if (do_skip) {
+            s_fs_consecutive = 1;
+            nv2a_ws_on_flip();
+            ovl_poll_toggle();
+            dkCmdBufSignalFence(cb, &s_fence[s_cur_slot], false);
+            DkCmdList cl_skip = dkCmdBufFinishList(cb);
+            dkQueueSubmitCommands(s_queue, cl_skip);
+            s_diag_draws_in_frame = 0;
+            s_diag_clears_frame = 0;
+            s_slot_in_flight[s_cur_slot] = 1;
+            s_cmd_open = 0;
+            s_cur_rt = -1;
+            s_st_tex_valid = 0;
+            s_cur_slot = (s_cur_slot + 1) % DK_NUM_SLOTS;
+            s_frame++;
+            return;
+        }
+        s_fs_consecutive = 0;
     }
 
     uint64_t _acq0 = armGetSystemTick();
